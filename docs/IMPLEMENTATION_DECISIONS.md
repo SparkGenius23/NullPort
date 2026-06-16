@@ -352,3 +352,24 @@ Reason:
   pending/success/error states.
 - The light theme looked stronger for this dashboard and should be the demo
   default without an extra theme decision in the UI.
+
+## 20. Windows Agent Next Phase
+
+Decision: keep the Windows desktop MVP on .NET 8, using `dotnet-sdk-8.0` on
+Arch for host-side editing/build checks and the .NET 8 SDK x64 inside Windows
+for the actual WinForms/FlaUI runtime.
+
+Decision: use the existing `LegacyAccessAdmin` demo app, `LegacyAccessSidecar`,
+and `AccessAutomation.Agent` scaffold for the next proof point.
+
+Decision: prove one manual queued job end to end before building automatic
+ServiceNow ticket-to-job expansion.
+
+Reason:
+
+- The project files already target `net8.0` and `net8.0-windows`.
+- FlaUI/WinForms need an interactive Windows desktop session, so the real build
+  and run path belongs inside the Windows 11 VM.
+- Manual job execution isolates the hardest unknown: whether the Windows agent
+  can claim a job, operate the desktop app, upload evidence, and complete the
+  job through the backend contract.

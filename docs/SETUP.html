@@ -77,7 +77,8 @@ Windows VM:
 
   <h2>1. Linux Host Prerequisites</h2>
   <pre><code>sudo pacman -Syu
-sudo pacman -S docker docker-compose nodejs npm pnpm python python-pip</code></pre>
+sudo pacman -S docker docker-compose nodejs npm pnpm python python-pip
+sudo pacman -S dotnet-sdk-8.0 aspnet-targeting-pack-8.0</code></pre>
   <p>Enable Docker and add your user to the Docker group:</p>
   <pre><code>sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"</code></pre>
@@ -86,7 +87,11 @@ sudo usermod -aG docker "$USER"</code></pre>
 docker compose version
 node --version
 pnpm --version
-python --version</code></pre>
+python --version
+dotnet --info</code></pre>
+  <p>The Windows desktop automation projects still need to build/run inside
+  Windows. The Arch .NET SDK is for host-side editing, restore, and build
+  checks.</p>
 
   <h2>2. ServiceNow Credentials</h2>
   <p>The backend reuses the existing root <code>.env</code> used by
@@ -141,8 +146,16 @@ pnpm dev</code></pre>
   <pre><code>pnpm build</code></pre>
 
   <h2>6. Windows VM Prerequisites</h2>
-  <p>Inside the Windows VM, install .NET 8 SDK and mount the Linux shared folder,
-  for example as <code>Z:\</code>.</p>
+  <p>Inside the Windows VM, install the .NET 8 SDK x64.</p>
+  <p>Preferred Administrator PowerShell command:</p>
+  <pre><code>winget install Microsoft.DotNet.SDK.8
+dotnet --info</code></pre>
+  <p>Manual installer fallback:</p>
+  <pre><code>https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-8.0.422-windows-x64-installer</code></pre>
+  <p>Direct Microsoft installer:</p>
+  <pre><code>https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x64.exe</code></pre>
+  <p>Also confirm access to the Linux shared folder, for example as
+  <code>Z:\</code>.</p>
   <pre><code>cd Z:\desktop-demo
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>

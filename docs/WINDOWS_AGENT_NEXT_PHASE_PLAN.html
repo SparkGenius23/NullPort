@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Windows Agent Next Phase Plan</title>
+  <style>
+    body { font-family: Arial, sans-serif; line-height: 1.5; margin: 2rem; max-width: 1040px; color: #111827; }
+    h1, h2, h3 { line-height: 1.2; }
+    code, pre { background: #f3f4f6; border-radius: 6px; }
+    code { padding: 0.1rem 0.25rem; }
+    pre { padding: 1rem; overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+    th, td { border: 1px solid #d1d5db; padding: 0.5rem; text-align: left; }
+    th { background: #f9fafb; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Windows Agent Next Phase Plan</h1>
+  <p><strong>Date:</strong> 2026-06-16</p>
+
+  <h2>1. Current State</h2>
+  <p>The backend and UI now prove the intake/control-plane side:</p>
+  <ul>
+    <li>ServiceNow connection can be tested from the UI.</li>
+    <li>ServiceNow tickets can be pulled and persisted in PostgreSQL.</li>
+    <li>Jobs can be queued manually and displayed in the UI.</li>
+    <li>The backend already exposes agent registration, heartbeat, claim,
+    event, evidence upload, complete, and fail APIs.</li>
+    <li>A C# Windows agent scaffold exists under
+    <code>agents/windows/AccessAutomation.Agent</code>.</li>
+  </ul>
+  <p>What is not running yet:</p>
+  <ul>
+    <li>No Windows agent process is registered/running in the VM.</li>
+    <li>No job has been claimed by a real agent.</li>
+    <li>No desktop app has been automated from the platform loop yet.</li>
+    <li>ServiceNow tickets are not yet converted into automation jobs.</li>
+  </ul>
+
+  <h2>2. Install Decisions</h2>
+  <h3>Arch Linux Host</h3>
+  <p>Install .NET 8 SDK on Arch so we can edit, restore, and build .NET agent
+  code from the host when useful.</p>
+  <pre><code>sudo pacman -Syu
+sudo pacman -S dotnet-sdk-8.0 aspnet-targeting-pack-8.0
+dotnet --info</code></pre>
+  <p><code>dotnet-sdk-8.0</code> matches the current project target framework.
+  <code>aspnet-targeting-pack-8.0</code> helps when restoring/building projects
+  that use <code>Microsoft.NET.Sdk.Web</code>, such as the sidecar.</p>
+  <p>The Windows-specific app/sidecar still needs to be built and run inside
+  Windows because FlaUI and WinForms require a Windows desktop session.</p>
+
+  <h3>Windows 11 VM</h3>
+  <p>Install the .NET 8 SDK x64 in Windows. The SDK includes the .NET runtime,
+  desktop runtime, and ASP.NET Core runtime.</p>
+  <pre><code>winget install Microsoft.DotNet.SDK.8
+dotnet --info</code></pre>
+  <p>Manual installer fallback:</p>
+  <pre><code>https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-8.0.422-windows-x64-installer</code></pre>
+  <p>Direct installer URL from Microsoft:</p>
+  <pre><code>https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x64.exe</code></pre>
+
+  <h2>3. Desktop Automation Shape</h2>
+  <p>For the first demo, use the existing desktop demo instead of a random real
+  vendor app.</p>
+  <ul>
+    <li><code>desktop-demo/LegacyAccessAdmin</code>: WinForms legacy access
+    admin stand-in.</li>
+    <li><code>desktop-demo/LegacyAccessSidecar</code>: FlaUI-powered HTTP
+    sidecar that controls the WinForms app.</li>
+    <li><code>agents/windows/AccessAutomation.Agent</code>: Windows agent that
+    polls the backend, claims jobs, calls the sidecar, uploads evidence, and
+    completes/fails jobs.</li>
+  </ul>
+
+  <h2>4. Component Flow</h2>
+  <pre><code>ServiceNow ticket sync
+        |
+        v
+PostgreSQL ticket snapshots
+        |
+        v
+Manual/API job queued for MVP
+        |
+        v
+Windows agent claims job by capability: desktop_fla_ui
+        |
+        v
+Agent calls local sidecar: http://localhost:5055/operation
+        |
+        v
+FlaUI controls Legacy Access Admin
+        |
+        v
+Sidecar saves screenshot evidence to Z:\evidence
+        |
+        v
+Agent uploads evidence and completes/fails job
+        |
+        v
+UI shows job status, events, evidence</code></pre>
+
+  <h2>5. FlaUI Decision</h2>
+  <p>Use FlaUI for the Windows desktop automation layer.</p>
+  <ul>
+    <li>It wraps Microsoft UI Automation and supports WinForms/WPF/Win32 style
+    apps.</li>
+    <li>It gives C# APIs for launching/attaching to apps, finding elements by
+    automation id, invoking controls, reading values, and capturing
+    screenshots.</li>
+    <li>It fits a Windows agent running inside an interactive Windows VM
+    session.</li>
+  </ul>
+  <pre><code>&lt;PackageReference Include="FlaUI.Core" Version="5.0.0" /&gt;
+&lt;PackageReference Include="FlaUI.UIA3" Version="5.0.0" /&gt;</code></pre>
+  <p>Keep these pinned for the MVP so the demo is stable.</p>
+
+  <h2>6. Next Implementation Slice</h2>
+  <h3>Slice 1: Prove Toolchain</h3>
+  <pre><code>dotnet --info
+dotnet build agents/windows/AccessAutomation.Agent/AccessAutomation.Agent.csproj</code></pre>
+  <p>In Windows:</p>
+  <pre><code>dotnet --info
+cd Z:\desktop-demo
+dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
+dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj
+cd Z:\access-automation-platform\agents\windows
+dotnet build .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</code></pre>
+
+  <h3>Slice 2: Run Demo App And Sidecar</h3>
+  <pre><code>cd Z:\desktop-demo
+dotnet run --project .\LegacyAccessAdmin\LegacyAccessAdmin.csproj</code></pre>
+  <pre><code>cd Z:\desktop-demo
+dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
+  --listen "http://0.0.0.0:5055" `
+  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --evidence-dir "Z:\evidence"</code></pre>
+  <pre><code>curl http://&lt;windows-vm-ip&gt;:5055/health</code></pre>
+
+  <h3>Slice 3: Register Agent</h3>
+  <pre><code>curl -X POST http://127.0.0.1:8000/api/v1/agents/register \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "win-vm-01",
+    "hostname": "win-vm-01",
+    "os": "windows",
+    "version": "0.1.0",
+    "capabilities": ["desktop_fla_ui"]
+  }'</code></pre>
+
+  <h3>Slice 4: Run Agent Once</h3>
+  <pre><code>$env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
+$env:AAP_AGENT_TOKEN = "&lt;token-returned-by-register&gt;"
+$env:AAP_AGENT_NAME = "win-vm-01"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+
+cd Z:\access-automation-platform\agents\windows
+dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj -- --once</code></pre>
+  <p>Expected result: agent appears online, one queued job is claimed and reaches
+  a terminal state, events appear, and screenshot metadata is uploaded.</p>
+
+  <h3>Slice 5: Run Agent Continuously</h3>
+  <pre><code>dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</code></pre>
+  <p>Keep concurrency at 1 for the MVP.</p>
+
+  <h2>7. Job Test Cases</h2>
+  <table>
+    <thead>
+      <tr><th>Action</th><th>Employee</th><th>Role</th><th>Expected</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>grant</td><td>E1001</td><td>Payroll Viewer</td><td>succeeds or already_present</td></tr>
+      <tr><td>remove</td><td>E1002</td><td>Inventory Clerk</td><td>succeeds or already_absent</td></tr>
+      <tr><td>remove</td><td>ADM001</td><td>System Admin</td><td>blocked/escalated because final admin</td></tr>
+      <tr><td>remove</td><td>SVC_PAYROLL</td><td>Payroll Viewer</td><td>blocked/escalated because service account</td></tr>
+    </tbody>
+  </table>
+
+  <h2>8. What To Defer</h2>
+  <ul>
+    <li>ServiceNow ticket-to-job auto-expansion.</li>
+    <li>ServiceNow work-note/status writeback.</li>
+    <li>Multi-agent scheduling.</li>
+    <li>Windows service installer.</li>
+    <li>Video capture.</li>
+    <li>Mainframe/runtime plugins.</li>
+    <li>Full recipe library UI.</li>
+  </ul>
+
+  <h2>9. How Much Older Code To Reuse</h2>
+  <p>Use older repo material as reference, not as something to copy wholesale.</p>
+  <p>Keep now: desktop demo app/sidecar concept, recipe state-transition ideas,
+  and evidence/audit expectations.</p>
+  <p>Defer later: larger recipe library abstractions, mainframe/web runtime
+  adapters, advanced exception handling, and ServiceNow writeback patterns.</p>
+
+  <h2>10. Sources Checked</h2>
+  <ul>
+    <li><a href="https://learn.microsoft.com/en-us/dotnet/core/install/linux">Microsoft .NET Linux install guidance</a></li>
+    <li><a href="https://archlinux.org/packages/extra/x86_64/dotnet-sdk-8.0/">Arch package for dotnet-sdk-8.0</a></li>
+    <li><a href="https://learn.microsoft.com/en-us/dotnet/core/install/windows">Microsoft .NET Windows install guidance</a></li>
+    <li><a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0">Microsoft .NET 8 SDK download page</a></li>
+    <li><a href="https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-8.0.422-windows-x64-installer">Windows x64 .NET 8 SDK installer</a></li>
+    <li><a href="https://www.nuget.org/packages/FlaUI.Core/5.0.0">NuGet FlaUI.Core 5.0.0</a></li>
+    <li><a href="https://www.nuget.org/packages/FlaUI.UIA3/5.0.0">NuGet FlaUI.UIA3 5.0.0</a></li>
+    <li><a href="https://github.com/FlaUI/FlaUI">FlaUI GitHub</a></li>
+  </ul>
+</main>
+</body>
+</html>

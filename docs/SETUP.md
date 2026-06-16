@@ -22,6 +22,7 @@ On Arch Linux:
 ```bash
 sudo pacman -Syu
 sudo pacman -S docker docker-compose nodejs npm pnpm python python-pip
+sudo pacman -S dotnet-sdk-8.0 aspnet-targeting-pack-8.0
 ```
 
 Enable Docker:
@@ -41,7 +42,11 @@ docker compose version
 node --version
 pnpm --version
 python --version
+dotnet --info
 ```
+
+The Windows desktop automation projects still need to build/run inside Windows.
+The Arch .NET SDK is for host-side editing, restore, and build checks.
 
 ## 2. ServiceNow Credentials
 
@@ -144,10 +149,28 @@ pnpm build
 
 ## 6. Windows VM Prerequisites
 
-Inside the Windows VM install:
+Inside the Windows VM install the .NET 8 SDK x64.
 
-- .NET 8 SDK.
-- Access to the shared folder, for example `Z:\`.
+Preferred Administrator PowerShell command:
+
+```powershell
+winget install Microsoft.DotNet.SDK.8
+dotnet --info
+```
+
+Manual installer fallback:
+
+```text
+https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-8.0.422-windows-x64-installer
+```
+
+Direct Microsoft installer:
+
+```text
+https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x64.exe
+```
+
+Also confirm access to the shared folder, for example `Z:\`.
 
 Build the existing desktop demo:
 
