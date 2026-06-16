@@ -137,6 +137,13 @@ dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
   --evidence-dir "Z:\evidence"</code></pre>
   <pre><code>curl http://&lt;windows-vm-ip&gt;:5055/health</code></pre>
+  <p>For the current VM run, use the helper script copied to the Samba share:</p>
+  <pre><code>powershell -ExecutionPolicy Bypass -File Z:\access-automation-platform\scripts\windows\run-desktop-mvp.ps1 `
+  -AgentToken "&lt;agent-token-from-registration&gt;" `
+  -ShareRoot "Z:\"</code></pre>
+  <p>The script builds the demo app, FlaUI sidecar, and Windows agent, starts
+  the demo app and sidecar, checks health, then runs the agent once by default.
+  Add <code>-Continuous</code> to keep the agent polling.</p>
 
   <h3>Slice 3: Register Agent</h3>
   <pre><code>curl -X POST http://127.0.0.1:8000/api/v1/agents/register \
@@ -150,7 +157,7 @@ dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   }'</code></pre>
 
   <h3>Slice 4: Run Agent Once</h3>
-  <pre><code>$env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
+  <pre><code>$env:AAP_BACKEND_URL = "http://192.168.122.1:8001/api/v1"
 $env:AAP_AGENT_TOKEN = "&lt;token-returned-by-register&gt;"
 $env:AAP_AGENT_NAME = "win-vm-01"
 $env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"

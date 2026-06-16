@@ -1,0 +1,103 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$AgentToken,
+
+    [string]$ShareRoot = "Z:\",
+
+    [string]$BackendUrl = "http://192.168.122.1:8001/api/v1",
+
+    [switch]$Continuous
+)
+
+$ErrorActionPreference = "Stop"
+
+function Join-SharePath {
+    param([string]$ChildPath)
+    return Join-Path -Path $ShareRoot -ChildPath $ChildPath
+}
+
+$desktopRoot = Join-SharePath "desktop-demo"
+$adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
+$sidecarProject = Join-Path $desktopRoot "LegacyAccessSidecar\LegacyAccessSidecar.csproj"
+$agentRoot = Join-SharePath "access-automation-platform\agents\windows\AccessAutomation.Agent"
+$agentProject = Join-Path $agentRoot "AccessAutomation.Agent.csproj"
+$evidenceDir = Join-SharePath "evidence"
+$adminExe = Join-Path $desktopRoot "LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe"
+
+Write-Host "Share root: $ShareRoot"
+Write-Host "Backend URL: $BackendUrl"
+Write-Host "Evidence dir: $evidenceDir"
+
+New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
+
+Write-Host "Checking .NET SDK..."
+dotnet --info | Out-Host
+
+Write-Host "Building desktop demo app..."
+dotnet build $adminProject
+
+Write-Host "Building FlaUI sidecar..."
+dotnet build $sidecarProject
+
+Write-Host "Building Windows agent..."
+dotnet build $agentProject
+
+$adminProcess = Get-Process -Name "LegacyAccessAdmin" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($null -eq $adminProcess) {
+    Write-Host "Starting Legacy Access Admin..."
+    Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe)
+    Start-Sleep -Seconds 3
+}
+else {
+    Write-Host "Legacy Access Admin already running as PID $($adminProcess.Id)."
+}
+
+$sidecarHealthy = $false
+try {
+    Invoke-RestMethod -Uri "http://localhost:5055/health" -TimeoutSec 2 | Out-Null
+    $sidecarHealthy = $true
+}
+catch {
+    $sidecarHealthy = $false
+}
+
+if (-not $sidecarHealthy) {
+    Write-Host "Starting FlaUI sidecar..."
+    $sidecarArgs = @(
+        "run",
+        "--project",
+        $sidecarProject,
+        "--",
+        "--app-path",
+        $adminExe,
+        "--evidence-dir",
+        $evidenceDir
+    )
+    Start-Process -FilePath "dotnet" -ArgumentList $sidecarArgs -WorkingDirectory $desktopRoot
+    Start-Sleep -Seconds 5
+}
+else {
+    Write-Host "FlaUI sidecar is already healthy."
+}
+
+Write-Host "Checking sidecar health..."
+Invoke-RestMethod -Uri "http://localhost:5055/health" -TimeoutSec 10 | Format-List
+
+Write-Host "Checking backend health..."
+Invoke-RestMethod -Uri "$BackendUrl/health" -TimeoutSec 10 | Format-List
+
+$env:AAP_BACKEND_URL = $BackendUrl
+$env:AAP_AGENT_TOKEN = $AgentToken
+$env:AAP_AGENT_NAME = "win11-qemu-desktop-01"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+$env:AAP_CLAIM_LIMIT = "1"
+$env:AAP_POLL_SECONDS = "5"
+
+$agentArgs = @("run", "--project", $agentProject)
+if (-not $Continuous) {
+    $agentArgs += "--"
+    $agentArgs += "--once"
+}
+
+Write-Host "Starting Windows agent..."
+& dotnet @agentArgs

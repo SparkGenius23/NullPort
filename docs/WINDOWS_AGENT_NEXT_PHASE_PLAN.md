@@ -183,6 +183,18 @@ From Linux:
 curl http://<windows-vm-ip>:5055/health
 ```
 
+For the current VM run, use the helper script copied to the Samba share:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Z:\access-automation-platform\scripts\windows\run-desktop-mvp.ps1 `
+  -AgentToken "<agent-token-from-registration>" `
+  -ShareRoot "Z:\"
+```
+
+The script builds the demo app, FlaUI sidecar, and Windows agent, starts the
+demo app and sidecar, checks health, then runs the agent once by default. Add
+`-Continuous` to keep the agent polling.
+
 ### Slice 3: Register Agent
 
 From Linux:
@@ -206,7 +218,7 @@ Save the returned token.
 In Windows PowerShell:
 
 ```powershell
-$env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
+$env:AAP_BACKEND_URL = "http://192.168.122.1:8001/api/v1"
 $env:AAP_AGENT_TOKEN = "<token-returned-by-register>"
 $env:AAP_AGENT_NAME = "win-vm-01"
 $env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"

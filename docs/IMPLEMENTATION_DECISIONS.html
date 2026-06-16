@@ -275,6 +275,21 @@ failed to create network access-automation-platform_default</code></pre>
   inside the Windows 11 VM. Manual job execution isolates whether the Windows
   agent can claim a job, operate the desktop app, upload evidence, and complete
   the job through the backend contract.</p>
+
+  <h2>21. VM-Facing Desktop MVP Runner</h2>
+  <p><strong>Decision:</strong> keep the existing local backend on
+  <code>127.0.0.1:8000</code> for the web UI and run a second FastAPI listener
+  on <code>0.0.0.0:8001</code> when the Windows VM needs to reach the control
+  plane through <code>192.168.122.1</code>.</p>
+  <p><strong>Decision:</strong> add
+  <code>scripts/windows/run-desktop-mvp.ps1</code> as a repeatable Windows-side
+  runner. The script accepts the agent token as a runtime parameter, builds the
+  demo WinForms app, FlaUI sidecar, and Windows agent from the Samba share,
+  starts the desktop app and sidecar, verifies <code>/health</code>, then runs
+  the agent once unless <code>-Continuous</code> is passed.</p>
+  <p><strong>Consequence:</strong> no agent token is committed to source
+  control, and the MVP demo has a single Windows command instead of a fragile
+  manual command sequence.</p>
 </main>
 </body>
 </html>

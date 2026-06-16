@@ -373,3 +373,18 @@ Reason:
 - Manual job execution isolates the hardest unknown: whether the Windows agent
   can claim a job, operate the desktop app, upload evidence, and complete the
   job through the backend contract.
+
+## 21. VM-Facing Desktop MVP Runner
+
+Decision: keep the existing local backend on `127.0.0.1:8000` for the web UI
+and run a second FastAPI listener on `0.0.0.0:8001` when the Windows VM needs to
+reach the control plane through `192.168.122.1`.
+
+Decision: add `scripts/windows/run-desktop-mvp.ps1` as a repeatable
+Windows-side runner. The script accepts the agent token as a runtime parameter,
+builds the demo WinForms app, FlaUI sidecar, and Windows agent from the Samba
+share, starts the desktop app and sidecar, verifies `/health`, then runs the
+agent once unless `-Continuous` is passed.
+
+Consequence: no agent token is committed to source control, and the MVP demo
+has a single Windows command instead of a fragile manual command sequence.
