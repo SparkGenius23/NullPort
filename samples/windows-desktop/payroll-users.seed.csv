@@ -1,0 +1,21 @@
+employee_id,email,display_name,department,manager,status,account_type,roles
+E1001,anika.rao@example.com,Anika Rao,Payroll,Priya Menon,Active,Human,Payroll Processor;Payroll Viewer
+E1002,ben.carter@example.com,Ben Carter,Operations,Lucas Grant,Active,Human,Payroll Viewer
+E1003,cara.singh@example.com,Cara Singh,Finance,Priya Menon,Active,Human,Payroll Approver
+E1004,dev.patel@example.com,Dev Patel,Payroll,Priya Menon,Active,Human,Payroll Admin;Payroll Approver
+E1005,elena.gomez@example.com,Elena Gomez,Audit,Naomi Clark,Active,Human,Payroll Auditor
+E1006,farah.khan@example.com,Farah Khan,Payroll,Priya Menon,Active,Human,Payroll Processor
+E1007,grace.lee@example.com,Grace Lee,HR,Maya Brooks,Active,Human,
+E1008,henry.brooks@example.com,Henry Brooks,Payroll,Priya Menon,Active,Human,Payroll Viewer
+E1009,ivy.chen@example.com,Ivy Chen,Finance,Lucas Grant,Active,Human,Payroll Viewer;Payroll Auditor
+E1010,jamal.lewis@example.com,Jamal Lewis,Operations,Maya Brooks,Active,Human,Payroll Processor
+E1011,kavya.nair@example.com,Kavya Nair,Payroll,Priya Menon,Disabled,Human,Payroll Viewer
+E1012,leo.martin@example.com,Leo Martin,IT,Noah Reed,Active,Service,Payroll Viewer
+E1013,mia.wilson@example.com,Mia Wilson,Payroll,Priya Menon,Active,Human,Payroll Processor;Payroll Approver
+E1014,nikhil.shah@example.com,Nikhil Shah,Audit,Naomi Clark,Active,Human,Payroll Auditor
+E1015,olivia.smith@example.com,Olivia Smith,Finance,Lucas Grant,Active,Human,Payroll Viewer
+E1016,pavel.novak@example.com,Pavel Novak,Payroll,Priya Menon,Active,Human,Payroll Processor
+E1017,quinn.davis@example.com,Quinn Davis,Payroll,Priya Menon,Active,Human,Payroll Approver
+E1018,rina.das@example.com,Rina Das,Operations,Maya Brooks,Active,Human,Payroll Viewer
+E1019,samir.ali@example.com,Samir Ali,Payroll,Priya Menon,Active,Human,Payroll Admin;Payroll Auditor
+E1020,tessa.moore@example.com,Tessa Moore,Finance,Lucas Grant,Active,Human,

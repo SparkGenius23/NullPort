@@ -55,6 +55,13 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
             return;
         }
 
+        if (job.Action == "disable")
+        {
+            var result = await RunDisableAsync(job, backend, sidecar);
+            await CompleteAsync(job, result, backend);
+            return;
+        }
+
         await backend.FailAsync(job.Id, "business_error", $"unsupported action '{job.Action}'");
     }
     catch (Exception ex)
@@ -139,6 +146,31 @@ static async Task<RecipeResult> RunRemoveAsync(AgentJob job, BackendClient backe
     return RecipeResult.Complete("succeeded", action.Message, true, false, evidenceIds);
 }
 
+static async Task<RecipeResult> RunDisableAsync(AgentJob job, BackendClient backend, SidecarClient sidecar)
+{
+    var search = await OperationAsync(job, "search_user", backend, sidecar);
+    if (search.UserFound == false)
+    {
+        return RecipeResult.BusinessError("user not found");
+    }
+
+    var valid = await OperationAsync(job, "validate_user", backend, sidecar);
+    if (valid.UserValid == false)
+    {
+        return RecipeResult.Complete("already_absent", "account is already disabled", true, false);
+    }
+
+    var action = await OperationAsync(job, "disable_account", backend, sidecar);
+    if (IsExceptional(action, out var actionStatus))
+    {
+        var evidence = await UploadEvidenceAsync(job, action, backend, "disable");
+        return RecipeResult.Complete(actionStatus, action.Message, true, true, evidence);
+    }
+
+    var evidenceIds = await UploadEvidenceAsync(job, action, backend, "disable");
+    return RecipeResult.Complete("succeeded", action.Message, true, false, evidenceIds);
+}
+
 static async Task<SidecarOperationResponse> OperationAsync(
     AgentJob job,
     string operation,
@@ -175,19 +207,30 @@ static async Task<IReadOnlyList<string>> UploadEvidenceAsync(
     BackendClient backend,
     string label)
 {
-    if (string.IsNullOrWhiteSpace(response.EvidencePath) || !File.Exists(response.EvidencePath))
+    IEnumerable<string> evidencePaths = response.EvidencePaths ?? Enumerable.Empty<string>();
+    var paths = evidencePaths
+        .Concat(string.IsNullOrWhiteSpace(response.EvidencePath) ? Array.Empty<string>() : new[] { response.EvidencePath })
+        .Where(File.Exists)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    if (paths.Count == 0)
     {
         return Array.Empty<string>();
     }
 
-    var artifact = await backend.UploadEvidenceAsync(job.Id, response.EvidencePath, label);
-    await backend.EventAsync(job.Id, "screenshot", $"uploaded evidence {artifact.FileName}", new
+    var ids = new List<string>();
+    for (var i = 0; i < paths.Count; i++)
     {
-        artifact_id = artifact.Id,
-        sha256 = artifact.Sha256,
-        size_bytes = artifact.SizeBytes,
-    });
-    return new[] { artifact.Id };
+        var artifact = await backend.UploadEvidenceAsync(job.Id, paths[i], paths.Count == 1 ? label : $"{label}-{i + 1}");
+        ids.Add(artifact.Id);
+        await backend.EventAsync(job.Id, "screenshot", $"uploaded evidence {artifact.FileName}", new
+        {
+            artifact_id = artifact.Id,
+            sha256 = artifact.Sha256,
+            size_bytes = artifact.SizeBytes,
+        });
+    }
+    return ids;
 }
 
 static async Task CompleteAsync(AgentJob job, RecipeResult result, BackendClient backend)
@@ -259,6 +302,14 @@ internal sealed class BackendClient : IDisposable
         {
             status = "online",
             capabilities = new[] { "desktop_fla_ui" },
+            supported_app_keys = new[] { "payroll_management" },
+            supported_recipe_keys = new[]
+            {
+                "standard_grant_role",
+                "standard_remove_role",
+                "elevated_grant_payroll_admin_confirm",
+                "disable_account_confirm",
+            },
             details = new { process_id = Environment.ProcessId },
         }, JsonOptions);
         response.EnsureSuccessStatusCode();
@@ -421,6 +472,9 @@ internal sealed record SidecarOperationResponse
 
     [JsonPropertyName("evidencePath")]
     public string? EvidencePath { get; init; }
+
+    [JsonPropertyName("evidencePaths")]
+    public List<string>? EvidencePaths { get; init; }
 }
 
 internal sealed record EvidenceArtifact
