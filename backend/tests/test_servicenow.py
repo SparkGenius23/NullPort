@@ -82,7 +82,7 @@ async def _servicenow_sync_records_ticket_snapshot():
                     "result": [
                         {
                             "number": "INC0010001",
-                            "sys_id": "abc123",
+                            "sys_id": {"display_value": "abc123", "value": "abc123"},
                             "short_description": "IAM POC - grant access",
                             "state": {"display_value": "New", "value": "1"},
                             "assignment_group": {"display_value": "IAM Ops", "value": "grp1"},
@@ -101,6 +101,7 @@ async def _servicenow_sync_records_ticket_snapshot():
         assert result["fetched"] == 1
         assert result["created"] == 1
         assert tickets[0].number == "INC0010001"
+        assert tickets[0].sys_id == "abc123"
         assert tickets[0].state == "New"
         assert tickets[0].assignment_group == "IAM Ops"
         assert [event.event_type for event in events] == ["discovered", "synced"]

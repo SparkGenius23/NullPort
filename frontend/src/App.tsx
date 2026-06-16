@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -11,6 +11,7 @@ import {
   ServerCog,
   TicketCheck
 } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   Application,
@@ -40,11 +41,12 @@ import {
   CardHeader,
   CardTitle
 } from "@/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Toaster } from "@/components/ui/sonner";
 import {
   Table,
   TableBody,
@@ -54,6 +56,34 @@ import {
   TableRow
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+type RuntimeOption = {
+  value: Application["runtime_type"];
+  label: string;
+  capability: string;
+  defaultRecipe: string;
+};
+
+const runtimeOptions: RuntimeOption[] = [
+  {
+    value: "desktop_fla_ui",
+    label: "Desktop (FlaUI)",
+    capability: "desktop_fla_ui",
+    defaultRecipe: "legacy-access-admin@0.1.0"
+  },
+  {
+    value: "web_playwright",
+    label: "Web (Playwright)",
+    capability: "web_playwright",
+    defaultRecipe: "web-playwright@0.1.0"
+  },
+  {
+    value: "mainframe_3270",
+    label: "Mainframe (3270)",
+    capability: "mainframe_3270",
+    defaultRecipe: "mainframe-3270@0.1.0"
+  }
+];
 
 export function App() {
   const queryClient = useQueryClient();
@@ -66,44 +96,57 @@ export function App() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
 
   const selectedJob = useMemo(
-    () => jobs.data?.find((job) => job.id === selectedJobId) ?? jobs.data?.[0] ?? null,
+    () => selectedJobId ? jobs.data?.find((job) => job.id === selectedJobId) ?? null : jobs.data?.[0] ?? null,
     [jobs.data, selectedJobId]
   );
   const selectedTicket = useMemo(
-    () => snowTickets.data?.find((ticket) => ticket.id === selectedTicketId) ?? snowTickets.data?.[0] ?? null,
+    () => selectedTicketId ? snowTickets.data?.find((ticket) => ticket.id === selectedTicketId) ?? null : snowTickets.data?.[0] ?? null,
     [snowTickets.data, selectedTicketId]
   );
+  const anyFetching = applications.isFetching || agents.isFetching || jobs.isFetching || snowConnection.isFetching || snowTickets.isFetching;
+  const queryErrors = [
+    { label: "Applications", error: applications.error },
+    { label: "Agents", error: agents.error },
+    { label: "Jobs", error: jobs.error },
+    { label: "ServiceNow connection", error: snowConnection.error },
+    { label: "ServiceNow tickets", error: snowTickets.error }
+  ].filter((item) => item.error);
 
   function refreshAll() {
     void queryClient.invalidateQueries();
   }
 
   return (
-    <main className="mx-auto flex w-[min(1480px,calc(100vw-32px))] flex-col gap-4 py-6">
-      <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-3xl font-semibold tracking-normal">Access Automation Platform</h1>
-          <p className="text-sm text-muted-foreground">
-            ServiceNow intake, agent execution, job evidence, and non-connected app automation.
-          </p>
-        </div>
-        <Button onClick={refreshAll} variant="outline">
-          <RefreshCw data-icon="inline-start" />
-          Refresh
-        </Button>
-      </header>
+    <>
+      <main className="mx-auto flex w-[min(1480px,calc(100vw-32px))] flex-col gap-4 py-6">
+        <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-col gap-1">
+            <h1 className="font-heading text-3xl font-semibold tracking-normal">Access Automation Platform</h1>
+            <p className="text-sm text-muted-foreground">
+              ServiceNow intake, agent execution, job evidence, and non-connected app automation.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button onClick={refreshAll} variant="outline" disabled={anyFetching}>
+              <RefreshCw data-icon="inline-start" className={anyFetching ? "animate-spin" : undefined} />
+              {anyFetching ? "Refreshing" : "Refresh"}
+            </Button>
+          </div>
+        </header>
 
-      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-        <Metric icon={<Database />} label="Applications" value={applications.data?.length ?? 0} />
-        <Metric icon={<ServerCog />} label="Agents" value={agents.data?.length ?? 0} />
-        <Metric icon={<TicketCheck />} label="ServiceNow Tickets" value={snowTickets.data?.length ?? 0} />
-        <Metric icon={<ClipboardList />} label="Jobs" value={jobs.data?.length ?? 0} />
-        <Metric
-          icon={<CheckCircle2 />}
-          label="Completed"
-          value={jobs.data?.filter((job) => Boolean(job.completed_at)).length ?? 0}
-        />
-      </section>
+        {queryErrors.length ? <QueryErrorBanner errors={queryErrors} /> : null}
+
+        <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <Metric icon={<Database />} label="Applications" value={applications.data?.length ?? 0} />
+          <Metric icon={<ServerCog />} label="Agents" value={agents.data?.length ?? 0} />
+          <Metric icon={<TicketCheck />} label="ServiceNow Tickets" value={snowTickets.data?.length ?? 0} />
+          <Metric icon={<ClipboardList />} label="Jobs" value={jobs.data?.length ?? 0} />
+          <Metric
+            icon={<CheckCircle2 />}
+            label="Completed"
+            value={jobs.data?.filter((job) => Boolean(job.completed_at)).length ?? 0}
+          />
+        </section>
 
       <Tabs defaultValue="servicenow">
         <TabsList>
@@ -202,22 +245,28 @@ export function App() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(agents.data ?? []).map((agent) => (
-                    <TableRow key={agent.id}>
-                      <TableCell className="font-medium">{agent.name}</TableCell>
-                      <TableCell>{agent.hostname}</TableCell>
-                      <TableCell><StatusBadge status={agent.status} /></TableCell>
-                      <TableCell>{agent.capabilities.join(", ")}</TableCell>
-                      <TableCell>{agent.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : "Never"}</TableCell>
-                    </TableRow>
-                  ))}
+                  {(agents.data ?? []).length ? (
+                    (agents.data ?? []).map((agent) => (
+                      <TableRow key={agent.id}>
+                        <TableCell className="font-medium">{agent.name}</TableCell>
+                        <TableCell>{agent.hostname}</TableCell>
+                        <TableCell><StatusBadge status={agent.status} /></TableCell>
+                        <TableCell>{agent.capabilities.join(", ")}</TableCell>
+                        <TableCell>{agent.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : "Never"}</TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <EmptyTableRow colSpan={5} message="No agents registered yet." />
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
           </Card>
         </TabsContent>
       </Tabs>
-    </main>
+      </main>
+      <Toaster theme="light" position="bottom-right" closeButton />
+    </>
   );
 }
 
@@ -235,6 +284,17 @@ function Metric({ icon, label, value }: { icon: ReactNode; label: string; value:
   );
 }
 
+function QueryErrorBanner({ errors }: { errors: Array<{ label: string; error: Error | null }> }) {
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>Some dashboard data failed to load</AlertTitle>
+      <AlertDescription>
+        {errors.map((item) => `${item.label}: ${errorMessage(item.error)}`).join(" | ")}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function ServiceNowPanel({
   configured,
   instanceUrl,
@@ -247,13 +307,49 @@ function ServiceNowPanel({
   query: string;
 }) {
   const queryClient = useQueryClient();
-  const testMutation = useMutation({ mutationFn: testServiceNowConnection });
-  const syncMutation = useMutation({
-    mutationFn: syncServiceNowTickets,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
+  const [serviceNowResult, setServiceNowResult] = useState<{
+    title: string;
+    message: string;
+    variant?: "default" | "destructive";
+  } | null>(null);
+  const testMutation = useMutation({
+    mutationFn: testServiceNowConnection,
+    onMutate: () => {
+      setServiceNowResult({ title: "Testing ServiceNow", message: "Checking the configured instance." });
+    },
+    onSuccess: (data) => {
+      const message = `${data.message} Records seen: ${data.records_seen}.`;
+      setServiceNowResult({ title: "Connection test passed", message });
+      toast.success("ServiceNow connection passed", { description: data.message });
+    },
+    onError: (error) => {
+      const message = errorMessage(error);
+      setServiceNowResult({ title: "Connection test failed", message, variant: "destructive" });
+      toast.error("ServiceNow connection failed", { description: message });
     }
   });
+  const syncMutation = useMutation({
+    mutationFn: syncServiceNowTickets,
+    onMutate: () => {
+      setServiceNowResult({ title: "Syncing ServiceNow tickets", message: "Fetching tickets from the configured assignment query." });
+    },
+    onSettled: (data, error) => {
+      if (data) {
+        const message = `Fetched ${data.fetched}; created ${data.created}; updated ${data.updated}.`;
+        setServiceNowResult({ title: "Ticket sync complete", message });
+        toast.success("ServiceNow tickets synced", { description: message });
+      }
+      if (error) {
+        const message = errorMessage(error);
+        setServiceNowResult({ title: "Ticket sync failed", message, variant: "destructive" });
+        toast.error("ServiceNow sync failed", { description: message });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
+      void queryClient.invalidateQueries({ queryKey: ["servicenow-connection"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    }
+  });
+  const serviceNowBusy = testMutation.isPending || syncMutation.isPending;
 
   return (
     <Card>
@@ -269,31 +365,27 @@ function ServiceNowPanel({
           <Info label="Query" value={query || "Not configured"} />
         </div>
         <div className="flex flex-col gap-2 md:flex-row">
-          <Button onClick={() => testMutation.mutate()} disabled={testMutation.isPending || !configured}>
-            <Activity data-icon="inline-start" />
-            Test Connection
+          <Button onClick={() => testMutation.mutate()} disabled={serviceNowBusy || !configured}>
+            <Activity data-icon="inline-start" className={testMutation.isPending ? "animate-pulse" : undefined} />
+            {testMutation.isPending ? "Testing" : "Test Connection"}
           </Button>
-          <Button onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending || !configured} variant="outline">
-            <RefreshCw data-icon="inline-start" />
-            Sync Tickets
+          <Button onClick={() => syncMutation.mutate()} disabled={serviceNowBusy || !configured} variant="outline">
+            <RefreshCw data-icon="inline-start" className={syncMutation.isPending ? "animate-spin" : undefined} />
+            {syncMutation.isPending ? "Syncing Tickets" : "Sync Tickets"}
           </Button>
         </div>
-        {testMutation.data ? (
-          <Alert>
-            <AlertTitle>Connection test</AlertTitle>
-            <AlertDescription>{testMutation.data.message}</AlertDescription>
-          </Alert>
-        ) : null}
-        {syncMutation.data ? (
-          <Alert>
-            <AlertTitle>Ticket sync</AlertTitle>
-            <AlertDescription>{syncMutation.data.message}</AlertDescription>
-          </Alert>
-        ) : null}
-        {testMutation.error || syncMutation.error ? (
+        <div aria-live="polite">
+          {serviceNowResult ? (
+            <Alert variant={serviceNowResult.variant}>
+              <AlertTitle>{serviceNowResult.title}</AlertTitle>
+              <AlertDescription>{serviceNowResult.message}</AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
+        {!configured ? (
           <Alert variant="destructive">
-            <AlertTitle>ServiceNow request failed</AlertTitle>
-            <AlertDescription>{String((testMutation.error ?? syncMutation.error)?.message)}</AlertDescription>
+            <AlertTitle>ServiceNow is not configured</AlertTitle>
+            <AlertDescription>Set ServiceNow credentials before testing or syncing tickets.</AlertDescription>
           </Alert>
         ) : null}
       </CardContent>
@@ -311,47 +403,73 @@ function Info({ label, value }: { label: string; value: string }) {
 }
 
 function ApplicationForm({ onCreated }: { onCreated: () => void }) {
-  const mutation = useMutation({
-    mutationFn: createApplication,
-    onSuccess: onCreated
-  });
+  const [formError, setFormError] = useState("");
+  const mutation = useMutation({ mutationFn: createApplication });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setFormError("");
     const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const runtime = String(form.get("runtime_type")) as Application["runtime_type"];
+    const runtimeOption = runtimeOptions.find((option) => option.value === runtime) ?? runtimeOptions[0];
+    const appKey = getFormString(form, "app_key");
+    const displayName = getFormString(form, "display_name");
+    const activeRecipe = getFormString(form, "active_recipe") || runtimeOption.defaultRecipe;
+    if (!appKey || !displayName || !activeRecipe) {
+      setFormError("App key, display name, and recipe are required.");
+      return;
+    }
     mutation.mutate({
-      app_key: String(form.get("app_key")),
-      display_name: String(form.get("display_name")),
-      runtime_type: "desktop_fla_ui",
-      required_capability: "desktop_fla_ui",
-      active_recipe: String(form.get("active_recipe"))
+      app_key: appKey,
+      display_name: displayName,
+      runtime_type: runtimeOption.value,
+      required_capability: runtimeOption.capability,
+      active_recipe: activeRecipe
+    }, {
+      onSuccess: () => {
+        formElement.reset();
+        onCreated();
+        toast.success("Application added", { description: displayName });
+      },
+      onError: (error) => {
+        toast.error("Could not add application", { description: errorMessage(error) });
+      }
     });
-    event.currentTarget.reset();
   }
 
   return (
     <form onSubmit={submit}>
-      <FieldGroup className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_auto]">
-        <Field>
+      <FieldGroup className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+        <Field data-invalid={Boolean(formError)}>
           <FieldLabel htmlFor="app_key">App Key</FieldLabel>
-          <Input id="app_key" name="app_key" placeholder="legacy_desktop_app" required />
+          <Input id="app_key" name="app_key" placeholder="legacy_desktop_app" required aria-invalid={Boolean(formError)} />
         </Field>
-        <Field>
+        <Field data-invalid={Boolean(formError)}>
           <FieldLabel htmlFor="display_name">Display Name</FieldLabel>
-          <Input id="display_name" name="display_name" placeholder="Legacy Desktop App" required />
+          <Input id="display_name" name="display_name" placeholder="Legacy Desktop App" required aria-invalid={Boolean(formError)} />
         </Field>
         <Field>
+          <FieldLabel htmlFor="runtime_type">Runtime</FieldLabel>
+          <NativeSelect id="runtime_type" name="runtime_type" defaultValue="desktop_fla_ui" className="w-full">
+            {runtimeOptions.map((option) => (
+              <NativeSelectOption key={option.value} value={option.value}>{option.label}</NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Field>
+        <Field data-invalid={Boolean(formError)}>
           <FieldLabel htmlFor="active_recipe">Recipe</FieldLabel>
-          <Input id="active_recipe" name="active_recipe" placeholder="legacy-access-admin@0.1.0" required />
+          <Input id="active_recipe" name="active_recipe" placeholder="legacy-access-admin@0.1.0" required aria-invalid={Boolean(formError)} />
         </Field>
         <Field className="justify-end">
           <Button type="submit" disabled={mutation.isPending}>
             <Plus data-icon="inline-start" />
-            Add
+            {mutation.isPending ? "Adding" : "Add"}
           </Button>
         </Field>
       </FieldGroup>
-      {mutation.error ? <p className="mt-2 text-sm text-destructive">{mutation.error.message}</p> : null}
+      {formError ? <FieldError className="mt-2">{formError}</FieldError> : null}
+      {mutation.error ? <FieldError className="mt-2">{errorMessage(mutation.error)}</FieldError> : null}
     </form>
   );
 }
@@ -372,46 +490,72 @@ function ApplicationTable({ applications, loading }: { applications: Application
         </TableRow>
       </TableHeader>
       <TableBody>
-        {applications.map((app) => (
-          <TableRow key={app.id}>
-            <TableCell className="font-medium">{app.app_key}</TableCell>
-            <TableCell>{app.display_name}</TableCell>
-            <TableCell>{app.runtime_type}</TableCell>
-            <TableCell>{app.active_recipe}</TableCell>
-          </TableRow>
-        ))}
+        {applications.length ? (
+          applications.map((app) => (
+            <TableRow key={app.id}>
+              <TableCell className="font-medium">{app.app_key}</TableCell>
+              <TableCell>{app.display_name}</TableCell>
+              <TableCell>{app.runtime_type}</TableCell>
+              <TableCell>{app.active_recipe}</TableCell>
+            </TableRow>
+          ))
+        ) : (
+          <EmptyTableRow colSpan={4} message="No applications registered yet." />
+        )}
       </TableBody>
     </Table>
   );
 }
 
 function JobForm({ applications, onCreated }: { applications: Application[]; onCreated: () => void }) {
-  const mutation = useMutation({
-    mutationFn: createJob,
-    onSuccess: onCreated
-  });
+  const [formError, setFormError] = useState("");
+  const mutation = useMutation({ mutationFn: createJob });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setFormError("");
     const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const appKey = getFormString(form, "app_key");
+    const action = getFormString(form, "action") as "grant" | "remove";
+    const employeeId = getFormString(form, "employee_id");
+    const role = getFormString(form, "role");
+    if (!applications.length) {
+      setFormError("Add an application before queueing a job.");
+      return;
+    }
+    if (!appKey || !action || !employeeId || !role) {
+      setFormError("Application, action, employee ID, and role are required.");
+      return;
+    }
     mutation.mutate({
-      app_key: String(form.get("app_key")),
-      action: String(form.get("action")) as "grant" | "remove",
-      employee_id: String(form.get("employee_id")),
-      role: String(form.get("role"))
+      app_key: appKey,
+      action,
+      employee_id: employeeId,
+      role
+    }, {
+      onSuccess: () => {
+        formElement.reset();
+        onCreated();
+        toast.success("Job queued", { description: `${action} ${role} for ${employeeId}` });
+      },
+      onError: (error) => {
+        toast.error("Could not queue job", { description: errorMessage(error) });
+      }
     });
   }
 
   return (
     <form onSubmit={submit}>
       <FieldGroup>
-        <Field>
+        <Field data-disabled={!applications.length}>
           <FieldLabel htmlFor="job_app_key">Application</FieldLabel>
-          <NativeSelect id="job_app_key" name="app_key" className="w-full" required>
+          <NativeSelect id="job_app_key" name="app_key" className="w-full" required disabled={!applications.length}>
             {applications.map((app) => (
               <NativeSelectOption key={app.id} value={app.app_key}>{app.display_name}</NativeSelectOption>
             ))}
           </NativeSelect>
+          {!applications.length ? <FieldDescription>Add an application before queueing jobs.</FieldDescription> : null}
         </Field>
         <Field>
           <FieldLabel htmlFor="job_action">Action</FieldLabel>
@@ -420,20 +564,21 @@ function JobForm({ applications, onCreated }: { applications: Application[]; onC
             <NativeSelectOption value="remove">Remove</NativeSelectOption>
           </NativeSelect>
         </Field>
-        <Field>
+        <Field data-invalid={Boolean(formError)}>
           <FieldLabel htmlFor="employee_id">Employee ID</FieldLabel>
-          <Input id="employee_id" name="employee_id" placeholder="E1001" required />
+          <Input id="employee_id" name="employee_id" placeholder="E1001" required aria-invalid={Boolean(formError)} />
         </Field>
-        <Field>
+        <Field data-invalid={Boolean(formError)}>
           <FieldLabel htmlFor="role">Role</FieldLabel>
-          <Input id="role" name="role" placeholder="Payroll Viewer" required />
+          <Input id="role" name="role" placeholder="Payroll Viewer" required aria-invalid={Boolean(formError)} />
         </Field>
         <Button type="submit" disabled={mutation.isPending || applications.length === 0}>
           <Plus data-icon="inline-start" />
-          Queue Job
+          {mutation.isPending ? "Queueing" : "Queue Job"}
         </Button>
       </FieldGroup>
-      {mutation.error ? <p className="mt-2 text-sm text-destructive">{mutation.error.message}</p> : null}
+      {formError ? <FieldError className="mt-2">{formError}</FieldError> : null}
+      {mutation.error ? <FieldError className="mt-2">{errorMessage(mutation.error)}</FieldError> : null}
     </form>
   );
 }
@@ -466,20 +611,32 @@ function JobTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {jobs.map((job) => (
-          <TableRow
-            key={job.id}
-            data-state={job.id === selectedJobId ? "selected" : undefined}
-            onClick={() => onSelect(job.id)}
-          >
-            <TableCell><StatusBadge status={job.status} /></TableCell>
-            <TableCell>{job.action}</TableCell>
-            <TableCell>{String(job.user_ref.employee_id ?? "")}</TableCell>
-            <TableCell>{String(job.entitlement_ref.role ?? "")}</TableCell>
-            <TableCell>{job.attempts}/{job.max_attempts}</TableCell>
-            <TableCell>{new Date(job.created_at).toLocaleString()}</TableCell>
-          </TableRow>
-        ))}
+        {jobs.length ? (
+          jobs.map((job) => {
+            const selected = job.id === selectedJobId;
+            return (
+              <TableRow
+                key={job.id}
+                aria-selected={selected}
+                aria-label={`Select job ${job.id}`}
+                className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-state={selected ? "selected" : undefined}
+                onClick={() => onSelect(job.id)}
+                onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(job.id))}
+                tabIndex={0}
+              >
+                <TableCell><StatusBadge status={job.status} /></TableCell>
+                <TableCell>{job.action}</TableCell>
+                <TableCell>{String(job.user_ref.employee_id ?? "")}</TableCell>
+                <TableCell>{String(job.entitlement_ref.role ?? "")}</TableCell>
+                <TableCell>{job.attempts}/{job.max_attempts}</TableCell>
+                <TableCell>{new Date(job.created_at).toLocaleString()}</TableCell>
+              </TableRow>
+            );
+          })
+        ) : (
+          <EmptyTableRow colSpan={6} message="No jobs queued yet." />
+        )}
       </TableBody>
     </Table>
   );
@@ -525,7 +682,7 @@ function JobDetail({ job }: { job: Job | null }) {
             <EvidenceTable artifacts={evidence.data ?? []} />
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Select a job to inspect execution events and evidence.</p>
+          <p className="text-sm text-muted-foreground">No selected job is available.</p>
         )}
       </CardContent>
     </Card>
@@ -559,19 +716,31 @@ function ServiceNowTicketTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {tickets.map((ticket) => (
-          <TableRow
-            key={ticket.id}
-            data-state={ticket.id === selectedTicketId ? "selected" : undefined}
-            onClick={() => onSelect(ticket.id)}
-          >
-            <TableCell className="font-medium">{ticket.number}</TableCell>
-            <TableCell><StatusBadge status={ticket.status} /></TableCell>
-            <TableCell>{ticket.state}</TableCell>
-            <TableCell>{ticket.short_description}</TableCell>
-            <TableCell>{new Date(ticket.last_seen_at).toLocaleString()}</TableCell>
-          </TableRow>
-        ))}
+        {tickets.length ? (
+          tickets.map((ticket) => {
+            const selected = ticket.id === selectedTicketId;
+            return (
+              <TableRow
+                key={ticket.id}
+                aria-selected={selected}
+                aria-label={`Select ticket ${ticket.number}`}
+                className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-state={selected ? "selected" : undefined}
+                onClick={() => onSelect(ticket.id)}
+                onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}
+                tabIndex={0}
+              >
+                <TableCell className="font-medium">{ticket.number}</TableCell>
+                <TableCell><StatusBadge status={ticket.status} /></TableCell>
+                <TableCell>{ticket.state}</TableCell>
+                <TableCell>{ticket.short_description}</TableCell>
+                <TableCell>{new Date(ticket.last_seen_at).toLocaleString()}</TableCell>
+              </TableRow>
+            );
+          })
+        ) : (
+          <EmptyTableRow colSpan={5} message="No ServiceNow tickets synced yet." />
+        )}
       </TableBody>
     </Table>
   );
@@ -657,11 +826,21 @@ function EvidenceTable({ artifacts }: { artifacts: Array<{ id: string; file_name
           <TableRow key={artifact.id}>
             <TableCell>{artifact.file_name}</TableCell>
             <TableCell>{artifact.label}</TableCell>
-            <TableCell>{artifact.size_bytes} B</TableCell>
+            <TableCell>{formatBytes(artifact.size_bytes)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+function EmptyTableRow({ colSpan, message }: { colSpan: number; message: string }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={colSpan} className="py-4 text-center text-muted-foreground">
+        {message}
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -672,9 +851,38 @@ function StatusBadge({ status }: { status: string }) {
       ? "destructive"
       : normalized.includes("running") || normalized.includes("claimed") || normalized.includes("synced")
         ? "secondary"
-        : normalized.includes("succeeded") || normalized.includes("online") || normalized.includes("configured")
+        : normalized.includes("succeeded") || normalized.includes("completed") || normalized.includes("online") || normalized.includes("configured")
           ? "default"
           : "outline";
 
   return <Badge variant={variant}>{status}</Badge>;
+}
+
+function onSelectableRowKeyDown(event: KeyboardEvent<HTMLTableRowElement>, action: () => void) {
+  if (event.key !== "Enter" && event.key !== " ") {
+    return;
+  }
+  event.preventDefault();
+  action();
+}
+
+function getFormString(form: FormData, key: string) {
+  return String(form.get(key) ?? "").trim();
+}
+
+function errorMessage(error: unknown) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error ?? "Unknown error");
+}
+
+function formatBytes(value: number) {
+  if (value < 1024) {
+    return `${value} B`;
+  }
+  if (value < 1024 * 1024) {
+    return `${(value / 1024).toFixed(1)} KB`;
+  }
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }

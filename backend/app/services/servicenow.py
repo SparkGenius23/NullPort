@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.db.base import utcnow
 from app.db.models import ServiceNowTicket, ServiceNowTicketEvent
-from app.services.exceptions import ConflictError, NotFoundError
+from app.services.exceptions import ConflictError, NotFoundError, UpstreamError
 
 
 @dataclass(frozen=True)
@@ -149,12 +149,13 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
         number = _field(record, "number")
         if not number:
             continue
+        sys_id = _field(record, "sys_id")
 
         result = await session.execute(select(ServiceNowTicket).where(ServiceNowTicket.number == number))
         ticket = result.scalar_one_or_none()
         if ticket is None:
             created += 1
-            ticket = ServiceNowTicket(number=number, sys_id=record.get("sys_id", ""), table_name=cfg.table)
+            ticket = ServiceNowTicket(number=number, sys_id=sys_id, table_name=cfg.table)
             session.add(ticket)
             await session.flush()
             session.add(
@@ -168,7 +169,7 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
         else:
             updated += 1
 
-        ticket.sys_id = record.get("sys_id", ticket.sys_id)
+        ticket.sys_id = sys_id or ticket.sys_id
         ticket.table_name = cfg.table
         ticket.requestor = _field(record, "requested_for") or _field(record, "opened_by")
         ticket.short_description = _field(record, "short_description")
@@ -233,9 +234,20 @@ async def _fetch_records(cfg: ServiceNowRuntimeConfig, *, limit: int) -> list[di
         "sysparm_display_value": "all",
     }
     async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(url, params=params, auth=(cfg.username, cfg.password))
-        response.raise_for_status()
-        body = response.json()
+        try:
+            response = await client.get(url, params=params, auth=(cfg.username, cfg.password))
+            response.raise_for_status()
+            body = response.json()
+        except httpx.TimeoutException as exc:
+            raise UpstreamError("ServiceNow request timed out. Check the instance URL, network path, and PDI state.") from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            reason = exc.response.reason_phrase
+            raise UpstreamError(f"ServiceNow returned HTTP {status} {reason}. Check credentials, table, and assignment query.") from exc
+        except httpx.RequestError as exc:
+            raise UpstreamError(f"ServiceNow request failed: {exc.__class__.__name__}. Check network connectivity and instance URL.") from exc
+        except ValueError as exc:
+            raise UpstreamError("ServiceNow returned a response that was not valid JSON.") from exc
     result = body.get("result", [])
     if not isinstance(result, list):
         raise ConflictError("ServiceNow table API returned an unexpected response")

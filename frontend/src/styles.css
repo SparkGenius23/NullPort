@@ -42,6 +42,7 @@
   --sidebar-accent-foreground: oklch(0.24 0.038 180.2);
   --sidebar-border: oklch(0.88 0.018 252.5);
   --sidebar-ring: oklch(0.55 0.09 174.2);
+  color-scheme: light;
 }
 
 * {
@@ -53,4 +54,5 @@ body {
   min-width: 320px;
   background: var(--background);
   color: var(--foreground);
+  transition: background-color 160ms ease, color 160ms ease;
 }

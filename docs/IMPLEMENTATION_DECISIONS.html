@@ -237,6 +237,28 @@ failed to create network access-automation-platform_default</code></pre>
   <p><strong>Reason:</strong> Markdown is easiest to review in git, HTML is easy
   to open in a browser during walkthroughs, and the decision log records coding
   choices made without stopping the user for every low-risk detail.</p>
+
+  <h2>19. Dashboard Light Theme And Feedback Polish</h2>
+  <p><strong>Decision:</strong> keep the dashboard light-only for now and remove
+  the dark-mode toggle after browser review.</p>
+  <p><strong>Decision:</strong> use toast plus inline feedback for ServiceNow
+  test/sync actions.</p>
+  <p><strong>Decision:</strong> include the broader UI review fixes from Kimi
+  K2.7 and local review.</p>
+  <ul>
+    <li>Stronger active tab and selected row state.</li>
+    <li>Keyboard-accessible job and ticket rows.</li>
+    <li>Empty table states.</li>
+    <li>Query error banner.</li>
+    <li>Runtime selector for application registration.</li>
+    <li>Trimmed form values and job form reset after success.</li>
+    <li>Better ServiceNow upstream error messages from the backend.</li>
+    <li>Normalized ServiceNow display-value objects, including
+    <code>sys_id</code>, before storing ticket snapshots.</li>
+  </ul>
+  <p><strong>Reason:</strong> the light theme looked stronger for this
+  dashboard, and the UI should stay simple while making navigation, sync
+  progress, and upstream errors clear enough for demos.</p>
 </main>
 </body>
 </html>

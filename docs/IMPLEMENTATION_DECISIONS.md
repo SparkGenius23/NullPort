@@ -324,3 +324,31 @@ Reason:
 - HTML is easier to open in a browser during stakeholder walkthroughs.
 - The decision log is the place to record implementation choices made without
   stopping the user for every low-risk coding decision.
+
+## 19. Dashboard Light Theme And Feedback Polish
+
+Decision: keep the dashboard light-only for now and remove the dark-mode toggle
+after browser review.
+
+Decision: use toast plus inline feedback for ServiceNow test/sync actions.
+
+Decision: include the broader UI review fixes from Kimi K2.7 and local review:
+
+- Stronger active tab and selected row state.
+- Keyboard-accessible job and ticket rows.
+- Empty table states.
+- Query error banner.
+- Runtime selector for application registration.
+- Trimmed form values and job form reset after success.
+- Better ServiceNow upstream error messages from the backend.
+- Normalized ServiceNow display-value objects, including `sys_id`, before
+  storing ticket snapshots.
+
+Reason:
+
+- The user prefers the simple/minimal dashboard but needs selected navigation to
+  be unmistakable.
+- ServiceNow sync can take time or fail upstream, so the UI needs visible
+  pending/success/error states.
+- The light theme looked stronger for this dashboard and should be the demo
+  default without an extra theme decision in the UI.
