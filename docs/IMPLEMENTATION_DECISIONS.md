@@ -112,3 +112,16 @@ Reason:
   early.
 - VCR-style recorded fixtures can be added later when testing against a real
   ServiceNow PDI becomes useful.
+
+## 8. First Windows Agent Recipe
+
+Decision: make the first Windows agent recipe call the existing
+`LegacyAccessSidecar` HTTP contract instead of embedding FlaUI directly in the
+agent process.
+
+Reason:
+
+- Reuses the working desktop sidecar and demo app.
+- Keeps the new agent focused on platform responsibilities: polling, claiming,
+  event reporting, evidence upload, and completion.
+- Leaves room to move FlaUI code into child-process recipe plugins later.

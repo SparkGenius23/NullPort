@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://access-automation-platform.local/contracts/agent-job.schema.json",
+  "title": "Agent Job",
+  "type": "object",
+  "required": [
+    "id",
+    "application_id",
+    "action",
+    "user_ref",
+    "entitlement_ref",
+    "payload",
+    "status",
+    "attempts",
+    "max_attempts"
+  ],
+  "properties": {
+    "id": { "type": "string" },
+    "application_id": { "type": "string" },
+    "action": { "enum": ["grant", "remove"] },
+    "user_ref": { "type": "object", "additionalProperties": true },
+    "entitlement_ref": { "type": "object", "additionalProperties": true },
+    "payload": { "type": "object", "additionalProperties": true },
+    "source_type": { "type": "string" },
+    "source_ref": { "type": "object", "additionalProperties": true },
+    "requested_by": { "type": "string" },
+    "approval_ref": { "type": "string" },
+    "status": {
+      "enum": [
+        "queued",
+        "claimed",
+        "running",
+        "succeeded",
+        "already_present",
+        "already_absent",
+        "blocked",
+        "escalated",
+        "business_error",
+        "technical_error",
+        "retry_scheduled",
+        "dead_lettered",
+        "cancelled"
+      ]
+    },
+    "attempts": { "type": "integer", "minimum": 0 },
+    "max_attempts": { "type": "integer", "minimum": 1 }
+  }
+}
+

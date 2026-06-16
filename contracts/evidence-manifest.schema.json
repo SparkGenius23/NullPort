@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://access-automation-platform.local/contracts/evidence-manifest.schema.json",
+  "title": "Evidence Manifest",
+  "type": "object",
+  "required": ["job_id", "agent_id", "artifacts"],
+  "properties": {
+    "job_id": { "type": "string" },
+    "agent_id": { "type": "string" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file_name", "label", "sha256", "size_bytes"],
+        "properties": {
+          "file_name": { "type": "string" },
+          "label": { "type": "string" },
+          "content_type": { "type": "string" },
+          "sha256": { "type": "string", "minLength": 64, "maxLength": 64 },
+          "size_bytes": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}
+

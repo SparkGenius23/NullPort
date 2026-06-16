@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://access-automation-platform.local/contracts/agent-event.schema.json",
+  "title": "Agent Event",
+  "type": "object",
+  "required": ["event_type"],
+  "properties": {
+    "event_type": {
+      "enum": [
+        "claimed",
+        "started",
+        "step",
+        "screenshot",
+        "warning",
+        "error",
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "message": { "type": "string" },
+    "payload": { "type": "object", "additionalProperties": true }
+  }
+}
+
