@@ -120,14 +120,15 @@ Write-Host "Copying agent output to local temp run directory..."
 Copy-Item -Path (Join-Path $agentBuildDir "*") -Destination $localAgentDir -Recurse -Force
 
 $adminProcess = Get-Process -Name "LegacyAccessAdmin" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($null -eq $adminProcess) {
-    Write-Host "Starting Legacy Access Admin..."
-    Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe)
-    Start-Sleep -Seconds 3
+if ($null -ne $adminProcess) {
+    Write-Host "Stopping existing Legacy Access Admin PID $($adminProcess.Id)..."
+    Stop-Process -Id $adminProcess.Id -Force
+    Start-Sleep -Seconds 1
 }
-else {
-    Write-Host "Legacy Access Admin already running as PID $($adminProcess.Id)."
-}
+
+Write-Host "Starting Legacy Access Admin..."
+Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe)
+Start-Sleep -Seconds 3
 
 $sidecarHealthy = $false
 $sidecarProcess = $null

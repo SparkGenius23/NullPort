@@ -158,7 +158,6 @@ internal sealed class MainForm : Form
         _status = new Label
         {
             Name = "lblStatus",
-            AccessibleName = "lblStatus",
             BorderStyle = BorderStyle.FixedSingle,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
