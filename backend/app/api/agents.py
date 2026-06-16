@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, status
+
+from app.api.deps import AgentDep, SessionDep
+from app.domain.schemas import AgentHeartbeat, AgentRead, AgentRegister, AgentRegisterResponse
+from app.services import agents as service
+
+router = APIRouter(tags=["agents"])
+
+
+@router.post("/agents/register", response_model=AgentRegisterResponse, status_code=status.HTTP_201_CREATED)
+async def register_agent(data: AgentRegister, session: SessionDep):
+    agent, token = await service.register_agent(session, data)
+    return {"agent": agent, "token": token}
+
+
+@router.get("/agents", response_model=list[AgentRead])
+async def list_agents(session: SessionDep):
+    return await service.list_agents(session)
+
+
+@router.post("/agent/heartbeat", response_model=AgentRead)
+async def heartbeat_agent(data: AgentHeartbeat, session: SessionDep, agent: AgentDep):
+    return await service.heartbeat_agent(session, agent, data)
+

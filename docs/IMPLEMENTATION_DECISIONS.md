@@ -75,3 +75,27 @@ Initial practical default:
 - Add Postgres-backed integration tests later if claim concurrency semantics need
   database-specific validation.
 
+## 5. Retry Semantics
+
+Decision: keep the old provisioning-engine safety distinction.
+
+- Grant jobs may be retried after a technical error until `max_attempts`.
+- Remove jobs are not blindly retried after a technical error; they are escalated
+  because a prior attempt may have partially changed target-system state.
+
+Reason:
+
+- Additive grants have lower blast radius.
+- Re-running removals without human review can be unsafe.
+
+## 6. Evidence Storage Default
+
+Decision: store uploaded evidence files under backend-managed local storage for
+the POC, and store artifact metadata/checksums in PostgreSQL.
+
+Reason:
+
+- Keeps the first demo self-contained.
+- Preserves the long-term server-as-system-of-record model.
+- Allows later replacement of local storage with object storage without changing
+  the agent upload contract.

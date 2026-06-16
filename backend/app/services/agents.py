@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import hash_token, issue_agent_token
+from app.db.base import utcnow
+from app.db.models import AutomationAgent
+from app.domain.enums import AgentStatus
+from app.domain.schemas import AgentHeartbeat, AgentRegister
+from app.services.exceptions import ConflictError, UnauthorizedError
+
+
+async def register_agent(session: AsyncSession, data: AgentRegister) -> tuple[AutomationAgent, str]:
+    existing = await session.execute(select(AutomationAgent).where(AutomationAgent.name == data.name))
+    if existing.scalar_one_or_none():
+        raise ConflictError(f"agent '{data.name}' already exists")
+
+    token = issue_agent_token()
+    agent = AutomationAgent(
+        name=data.name,
+        hostname=data.hostname,
+        os=data.os,
+        version=data.version,
+        capabilities=sorted(set(data.capabilities)),
+        token_hash=hash_token(token),
+        status=AgentStatus.ONLINE.value,
+        last_seen_at=utcnow(),
+    )
+    session.add(agent)
+    await session.commit()
+    await session.refresh(agent)
+    return agent, token
+
+
+async def authenticate_agent(session: AsyncSession, token: str) -> AutomationAgent:
+    result = await session.execute(
+        select(AutomationAgent).where(AutomationAgent.token_hash == hash_token(token))
+    )
+    agent = result.scalar_one_or_none()
+    if not agent or agent.status == AgentStatus.DISABLED.value:
+        raise UnauthorizedError("invalid or disabled agent token")
+    return agent
+
+
+async def heartbeat_agent(
+    session: AsyncSession,
+    agent: AutomationAgent,
+    data: AgentHeartbeat,
+) -> AutomationAgent:
+    agent.status = data.status.value
+    agent.last_seen_at = utcnow()
+    if data.capabilities is not None:
+        agent.capabilities = sorted(set(data.capabilities))
+    await session.commit()
+    await session.refresh(agent)
+    return agent
+
+
+async def list_agents(session: AsyncSession) -> list[AutomationAgent]:
+    result = await session.execute(select(AutomationAgent).order_by(AutomationAgent.name))
+    return list(result.scalars())
+
