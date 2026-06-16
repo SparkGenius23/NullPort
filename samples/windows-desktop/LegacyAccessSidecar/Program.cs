@@ -139,9 +139,11 @@ internal sealed class LegacyAccessDriver
         }
         if (request.Operation == "open_employee_list")
         {
+            var evidence = CaptureEvidence(window, request, "employee-list");
             return DesktopOperationResponse.Success(
                 "employee list open",
-                evidencePath: CaptureEvidence(window, request, "employee-list"),
+                evidencePath: evidence,
+                evidencePaths: new[] { evidence },
                 raw: Snapshot(window));
         }
 
@@ -253,7 +255,7 @@ internal sealed class LegacyAccessDriver
         }
         if (status.StartsWith("Already present:", StringComparison.OrdinalIgnoreCase))
         {
-            return DesktopOperationResponse.Success(status, present: true, evidencePath: after, evidencePaths: evidence);
+            return DesktopOperationResponse.Success(status, present: true, evidencePath: after, evidencePaths: evidence, raw: Snapshot(window));
         }
 
         return DesktopOperationResponse.Success(
@@ -275,7 +277,7 @@ internal sealed class LegacyAccessDriver
         }
         if (status.StartsWith("Already absent:", StringComparison.OrdinalIgnoreCase))
         {
-            return DesktopOperationResponse.Success(status, present: false, evidencePath: after, evidencePaths: evidence);
+            return DesktopOperationResponse.Success(status, present: false, evidencePath: after, evidencePaths: evidence, raw: Snapshot(window));
         }
 
         return DesktopOperationResponse.Success(
@@ -322,6 +324,11 @@ internal sealed class LegacyAccessDriver
         var username = window.FindFirstDescendant(cf => cf.ByAutomationId("txtUsername"));
         if (username is null)
         {
+            var workspace = window.FindFirstDescendant(cf => cf.ByAutomationId("txtEmployeeSearch"));
+            if (workspace is null)
+            {
+                throw new InvalidOperationException("Payroll Management App is not showing login or employee list.");
+            }
             return;
         }
 
@@ -329,6 +336,10 @@ internal sealed class LegacyAccessDriver
         TextBox(window, "txtPassword").Text = "admin";
         Button(window, "btnLogin").Invoke();
         Thread.Sleep(250);
+        if (window.FindFirstDescendant(cf => cf.ByAutomationId("txtEmployeeSearch")) is null)
+        {
+            throw new InvalidOperationException("Payroll Management App login did not open the employee list.");
+        }
     }
 
     private static void ConfirmIfDialog(Application application, UIA3Automation automation)
@@ -384,8 +395,21 @@ internal sealed class LegacyAccessDriver
             ["account_type"] = AccountType(window),
             ["admin_count"] = Text(window, "txtAdminCount"),
             ["roles"] = Roles(window),
+            ["activity_log"] = ActivityLog(window),
             ["message"] = Status(window),
         };
+    }
+
+    private static IReadOnlyList<string> ActivityLog(Window window)
+    {
+        var element = window.FindFirstDescendant(cf => cf.ByAutomationId("txtActivityLog"));
+        if (element is null)
+        {
+            return [];
+        }
+
+        var text = element.AsTextBox().Text ?? "";
+        return text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static string AccountType(Window window) => Text(window, "txtAccountType");

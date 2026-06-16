@@ -13,18 +13,33 @@ Console.WriteLine($"Sidecar: {options.SidecarUrl}");
 
 do
 {
+    IReadOnlyList<AgentJob> jobs = Array.Empty<AgentJob>();
+    var backendAvailable = true;
     try
     {
         await backend.HeartbeatAsync();
-        var jobs = await backend.ClaimJobsAsync(options.ClaimLimit);
-        foreach (var job in jobs)
-        {
-            await ProcessJobAsync(job, backend, sidecar);
-        }
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"agent loop error: {ex.GetType().Name}: {ex.Message}");
+        Console.Error.WriteLine($"heartbeat failed: {FormatLoopError(ex)}");
+        backendAvailable = false;
+    }
+
+    if (backendAvailable)
+    {
+        try
+        {
+            jobs = await backend.ClaimJobsAsync(options.ClaimLimit);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"job claim failed: {FormatLoopError(ex)}");
+        }
+    }
+
+    foreach (var job in jobs)
+    {
+        await ProcessJobAsync(job, backend, sidecar);
     }
 
     if (options.RunOnce)
@@ -37,10 +52,11 @@ do
 
 static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarClient sidecar)
 {
-    await backend.EventAsync(job.Id, "started", $"started {job.Action} for {job.EmployeeId}/{job.Role}");
-
     try
     {
+        await backend.EventAsync(job.Id, "started", $"started {job.Action} for {job.EmployeeId}/{job.Role}");
+        await EnsureReadyAsync(job, backend, sidecar);
+
         if (job.Action == "grant")
         {
             var result = await RunGrantAsync(job, backend, sidecar);
@@ -66,7 +82,30 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
     }
     catch (Exception ex)
     {
-        await backend.FailAsync(job.Id, "technical_error", $"{ex.GetType().Name}: {ex.Message}");
+        try
+        {
+            await backend.FailAsync(job.Id, "technical_error", $"{ex.GetType().Name}: {ex.Message}");
+        }
+        catch (Exception failEx)
+        {
+            Console.Error.WriteLine($"job failure writeback failed for {job.Id}: {FormatLoopError(failEx)}");
+        }
+    }
+}
+
+static async Task EnsureReadyAsync(AgentJob job, BackendClient backend, SidecarClient sidecar)
+{
+    await backend.EventAsync(job.Id, "preamble", "ensuring Payroll Management App is running and logged in");
+    var login = await OperationAsync(job, "login", backend, sidecar);
+    if (IsExceptional(login, out var loginStatus))
+    {
+        throw new InvalidOperationException($"login preamble failed: {loginStatus} - {login.Message}");
+    }
+
+    var list = await OperationAsync(job, "open_employee_list", backend, sidecar);
+    if (IsExceptional(list, out var listStatus))
+    {
+        throw new InvalidOperationException($"employee list preamble failed: {listStatus} - {list.Message}");
     }
 }
 
@@ -242,6 +281,16 @@ static async Task CompleteAsync(AgentJob job, RecipeResult result, BackendClient
     }
 
     await backend.CompleteAsync(job.Id, result);
+}
+
+static string FormatLoopError(Exception ex)
+{
+    return ex switch
+    {
+        HttpRequestException http when http.InnerException is not null => $"{http.Message} ({http.InnerException.Message}); retrying",
+        TaskCanceledException => $"{ex.GetType().Name}: {ex.Message}; retrying",
+        _ => $"{ex.GetType().Name}: {ex.Message}; retrying",
+    };
 }
 
 internal sealed record AgentOptions

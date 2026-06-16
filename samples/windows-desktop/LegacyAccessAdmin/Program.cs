@@ -50,6 +50,7 @@ internal sealed class MainForm : Form
     private TextBox _accountType = null!;
     private TextBox _adminCount = null!;
     private TextBox _currentRoles = null!;
+    private TextBox _activityLog = null!;
     private ComboBox _grantRole = null!;
     private ComboBox _removeRole = null!;
     private Button _grantButton = null!;
@@ -245,6 +246,12 @@ internal sealed class MainForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
         details.Controls.Add(grid);
 
         AddReadOnlyField(grid, "Employee", out _employee, "txtSelectedEmployee", 0, 0);
@@ -262,6 +269,13 @@ internal sealed class MainForm : Form
         _currentRoles.ScrollBars = ScrollBars.Vertical;
         grid.SetColumnSpan(_currentRoles, 3);
         grid.Controls.Add(_currentRoles, 1, 4);
+
+        grid.Controls.Add(new Label { Text = "Activity Log", Dock = DockStyle.Fill }, 0, 5);
+        _activityLog = TextBox("txtActivityLog", multiline: true);
+        _activityLog.ReadOnly = true;
+        _activityLog.ScrollBars = ScrollBars.Vertical;
+        grid.SetColumnSpan(_activityLog, 3);
+        grid.Controls.Add(_activityLog, 1, 5);
     }
 
     private void BuildRolePanel(TableLayoutPanel root)
@@ -381,6 +395,10 @@ internal sealed class MainForm : Form
 
     private void SelectUser(UserRecord user)
     {
+        if (_selected?.EmployeeId != user.EmployeeId && _activityLog is not null)
+        {
+            _activityLog.Text = "";
+        }
         _selected = user;
         RenderSelected();
     }
@@ -518,10 +536,45 @@ internal sealed class MainForm : Form
         _accountType.Text = _selected.AccountType;
         _adminCount.Text = ActiveAdminCount().ToString(CultureInfo.InvariantCulture);
         _currentRoles.Text = string.Join(Environment.NewLine, _selected.Roles.OrderBy(r => r));
+        RefreshRoleControls();
+    }
+
+    private void RefreshRoleControls()
+    {
+        if (_selected is null)
+        {
+            _grantRole.Items.Clear();
+            _removeRole.Items.Clear();
+            _grantButton.Enabled = false;
+            _removeButton.Enabled = false;
+            _disableButton.Enabled = false;
+            return;
+        }
+
+        var currentRoles = _selected.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var grantable = AvailableRoles
+            .Where(role => !currentRoles.Contains(role))
+            .OrderBy(role => role)
+            .Cast<object>()
+            .ToArray();
+        var removable = _selected.Roles
+            .OrderBy(role => role)
+            .Cast<object>()
+            .ToArray();
+
+        _grantRole.Items.Clear();
+        _grantRole.Items.AddRange(grantable);
+        if (_grantRole.Items.Count > 0) _grantRole.SelectedIndex = 0;
+
         _removeRole.Items.Clear();
-        _removeRole.Items.AddRange(_selected.Roles.OrderBy(r => r).Cast<object>().ToArray());
+        _removeRole.Items.AddRange(removable);
         if (_removeRole.Items.Count > 0) _removeRole.SelectedIndex = 0;
-        if (_grantRole.Items.Count > 0 && _grantRole.SelectedIndex < 0) _grantRole.SelectedIndex = 0;
+
+        var activeHuman = _selected.Status.Equals("Active", StringComparison.OrdinalIgnoreCase)
+                          && _selected.AccountType.Equals("Human", StringComparison.OrdinalIgnoreCase);
+        _grantButton.Enabled = activeHuman && _grantRole.Items.Count > 0;
+        _removeButton.Enabled = activeHuman && _removeRole.Items.Count > 0;
+        _disableButton.Enabled = activeHuman;
     }
 
     private void ClearDetails()
@@ -530,7 +583,8 @@ internal sealed class MainForm : Form
         {
             box.Text = "";
         }
-        _removeRole.Items.Clear();
+        _activityLog.Text = "";
+        RefreshRoleControls();
     }
 
     private int ActiveAdminCount()
@@ -543,6 +597,18 @@ internal sealed class MainForm : Form
     {
         _status.Text = message;
         _status.AccessibleDescription = message;
+        AddActivity(message);
+    }
+
+    private void AddActivity(string message)
+    {
+        if (_activityLog is null)
+        {
+            return;
+        }
+
+        var line = $"{DateTime.Now:HH:mm:ss}  {message}";
+        _activityLog.AppendText((_activityLog.TextLength == 0 ? "" : Environment.NewLine) + line);
     }
 
     private static TextBox TextBox(string name, int width = 240, bool multiline = false)
