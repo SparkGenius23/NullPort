@@ -134,6 +134,10 @@ export type ServiceNowWorkerStatus = {
   bot_job_queue: Record<string, number>;
 };
 
+export type HealthStatus = {
+  status: string;
+};
+
 const apiBase = import.meta.env.VITE_API_BASE ?? "/api/v1";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -174,6 +178,10 @@ export function listAgents() {
 
 export function listJobs() {
   return request<Job[]>("/jobs?limit=100");
+}
+
+export function getHealthStatus() {
+  return request<HealthStatus>("/health");
 }
 
 export function createJob(payload: {

@@ -16,6 +16,7 @@ import {
   Agent,
   Application,
   EvidenceArtifact,
+  getHealthStatus,
   getJobEvidence,
   getJobEvents,
   getServiceNowConnection,
@@ -73,6 +74,7 @@ export function App() {
   const applications = useQuery({ queryKey: ["applications"], queryFn: listApplications });
   const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: listJobs, refetchInterval: 5000 });
+  const health = useQuery({ queryKey: ["health"], queryFn: getHealthStatus, refetchInterval: 5000, retry: 1 });
   const snowConnection = useQuery({ queryKey: ["servicenow-connection"], queryFn: getServiceNowConnection });
   const snowTickets = useQuery({ queryKey: ["servicenow-tickets"], queryFn: listServiceNowTickets, refetchInterval: 7000 });
   const workerStatus = useQuery({ queryKey: ["servicenow-worker-status"], queryFn: getServiceNowWorkerStatus, refetchInterval: 5000 });
@@ -128,10 +130,17 @@ export function App() {
               ServiceNow intake, filtered bot queue, desktop execution, evidence, and writeback.
             </p>
           </div>
-          <Button onClick={refreshAll} variant="outline" disabled={anyFetching}>
-            <RefreshCw data-icon="inline-start" className={anyFetching ? "animate-spin" : undefined} />
-            {anyFetching ? "Refreshing" : "Refresh"}
-          </Button>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <HealthPill
+              checking={health.isFetching}
+              error={health.error}
+              status={health.data?.status ?? ""}
+            />
+            <Button onClick={refreshAll} variant="outline" disabled={anyFetching}>
+              <RefreshCw data-icon="inline-start" className={anyFetching ? "animate-spin" : undefined} />
+              {anyFetching ? "Refreshing" : "Refresh"}
+            </Button>
+          </div>
         </header>
 
         {queryErrors.length ? <QueryErrorBanner errors={queryErrors} /> : null}
@@ -167,7 +176,7 @@ export function App() {
                 <CardHeader>
                   <CardTitle>service_now_queue</CardTitle>
                   <CardDescription>Incidents discovered, parsed, queued, and written back.</CardDescription>
-                  <CardAction>{snowTickets.isFetching ? <Badge variant="secondary">Refreshing</Badge> : <Badge variant="outline">Live</Badge>}</CardAction>
+                  <CardAction><LiveBadge refreshing={snowTickets.isFetching} /></CardAction>
                 </CardHeader>
                 <CardContent>
                   <ServiceNowTicketTable
@@ -206,7 +215,7 @@ export function App() {
               <CardHeader>
                 <CardTitle>bot_job_queue</CardTitle>
                 <CardDescription>Common queue filtered server-side by bot support.</CardDescription>
-                <CardAction>{jobs.isFetching ? <Badge variant="secondary">Refreshing</Badge> : <Badge variant="outline">Live</Badge>}</CardAction>
+                <CardAction><LiveBadge refreshing={jobs.isFetching} /></CardAction>
               </CardHeader>
               <CardContent>
                 <JobTable
@@ -781,6 +790,31 @@ function MiniJobList({ title, jobs }: { title: string; jobs: Job[] }) {
       ) : (
         <p className="text-sm text-muted-foreground">None.</p>
       )}
+    </div>
+  );
+}
+
+function LiveBadge({ refreshing }: { refreshing: boolean }) {
+  if (refreshing) return <Badge variant="secondary">Refreshing</Badge>;
+  return <Badge className="border-emerald-800 bg-emerald-700 text-white shadow-sm">Live</Badge>;
+}
+
+function HealthPill({ checking, error, status }: { checking: boolean; error: unknown; status: string }) {
+  const healthy = !error && status.toLowerCase() === "ok";
+  const label = healthy ? "Health ok" : checking ? "Checking health" : "Health down";
+  const dotClass = healthy
+    ? "bg-emerald-600 ring-2 ring-emerald-100"
+    : checking
+      ? "animate-pulse bg-amber-500"
+      : "bg-destructive";
+
+  return (
+    <div
+      className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-sm font-medium shadow-sm"
+      title={error ? errorMessage(error) : "Backend health endpoint"}
+    >
+      <span className={`size-2.5 rounded-full ${dotClass}`} />
+      <span>{label}</span>
     </div>
   );
 }
