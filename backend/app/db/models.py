@@ -35,13 +35,18 @@ class AutomationAgent(Base):
     os: Mapped[str] = mapped_column(String(80))
     version: Mapped[str] = mapped_column(String(80), default="0.1.0")
     capabilities: Mapped[list[str]] = mapped_column(JSON, default=list)
+    supported_app_keys: Mapped[list[str]] = mapped_column(JSON, default=list)
+    supported_recipe_keys: Mapped[list[str]] = mapped_column(JSON, default=list)
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(40), default=AgentStatus.ONLINE.value)
     last_seen_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
-    jobs: Mapped[list["AutomationJob"]] = relationship(back_populates="claimed_by_agent")
+    jobs: Mapped[list["AutomationJob"]] = relationship(
+        back_populates="claimed_by_agent",
+        foreign_keys="AutomationJob.claimed_by_agent_id",
+    )
 
 
 class AutomationJob(Base):
@@ -53,6 +58,7 @@ class AutomationJob(Base):
     user_ref: Mapped[dict] = mapped_column(JSON, default=dict)
     entitlement_ref: Mapped[dict] = mapped_column(JSON, default=dict)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    recipe_key: Mapped[str] = mapped_column(String(160), default="default", index=True)
     source_type: Mapped[str] = mapped_column(String(80), default="manual")
     source_ref: Mapped[dict] = mapped_column(JSON, default=dict)
     requested_by: Mapped[str] = mapped_column(String(240), default="")
@@ -61,6 +67,7 @@ class AutomationJob(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    target_agent_id: Mapped[str | None] = mapped_column(ForeignKey("automation_agents.id"), nullable=True, index=True)
     claimed_by_agent_id: Mapped[str | None] = mapped_column(ForeignKey("automation_agents.id"), nullable=True, index=True)
     claimed_until: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     available_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -71,7 +78,11 @@ class AutomationJob(Base):
     completed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     application: Mapped[TargetApplication] = relationship(back_populates="jobs")
-    claimed_by_agent: Mapped[AutomationAgent | None] = relationship(back_populates="jobs")
+    claimed_by_agent: Mapped[AutomationAgent | None] = relationship(
+        back_populates="jobs",
+        foreign_keys=[claimed_by_agent_id],
+    )
+    target_agent: Mapped[AutomationAgent | None] = relationship(foreign_keys=[target_agent_id])
     events: Mapped[list["AutomationJobEvent"]] = relationship(back_populates="job", cascade="all, delete-orphan")
     evidence: Mapped[list["EvidenceArtifact"]] = relationship(back_populates="job", cascade="all, delete-orphan")
     result: Mapped["AutomationResult | None"] = relationship(back_populates="job", cascade="all, delete-orphan")
@@ -134,10 +145,13 @@ class ServiceNowTicket(Base):
     table_name: Mapped[str] = mapped_column(String(120), default="incident")
     requestor: Mapped[str] = mapped_column(String(240), default="")
     short_description: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
     state: Mapped[str] = mapped_column(String(120), default="")
     assignment_group: Mapped[str] = mapped_column(String(240), default="")
     status: Mapped[str] = mapped_column(String(80), default="discovered", index=True)
+    parsed_payload: Mapped[dict] = mapped_column(JSON, default=dict)
     created_job_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    writeback_status: Mapped[str] = mapped_column(String(80), default="not_ready", index=True)
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
     last_error: Mapped[str] = mapped_column(Text, default="")
     last_seen_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

@@ -33,11 +33,15 @@ class AgentRegister(BaseModel):
     os: str = Field(min_length=1, max_length=80)
     version: str = Field(default="0.1.0", max_length=80)
     capabilities: list[str] = Field(default_factory=list)
+    supported_app_keys: list[str] = Field(default_factory=list)
+    supported_recipe_keys: list[str] = Field(default_factory=list)
 
 
 class AgentHeartbeat(BaseModel):
     status: AgentStatus = AgentStatus.ONLINE
     capabilities: list[str] | None = None
+    supported_app_keys: list[str] | None = None
+    supported_recipe_keys: list[str] | None = None
     current_job_id: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)
 
@@ -51,6 +55,8 @@ class AgentRead(BaseModel):
     os: str
     version: str
     capabilities: list[str]
+    supported_app_keys: list[str]
+    supported_recipe_keys: list[str]
     status: AgentStatus
     last_seen_at: datetime | None
     created_at: datetime
@@ -69,12 +75,14 @@ class JobCreate(BaseModel):
     user_ref: dict[str, Any]
     entitlement_ref: dict[str, Any]
     payload: dict[str, Any] = Field(default_factory=dict)
+    recipe_key: str | None = Field(default=None, max_length=160)
     source_type: str = Field(default="manual", max_length=80)
     source_ref: dict[str, Any] = Field(default_factory=dict)
     requested_by: str = Field(default="", max_length=240)
     approval_ref: str = Field(default="", max_length=240)
     priority: int = 0
     max_attempts: int = Field(default=3, ge=1, le=20)
+    target_agent_id: str | None = None
 
 
 class JobRead(BaseModel):
@@ -86,6 +94,7 @@ class JobRead(BaseModel):
     user_ref: dict[str, Any]
     entitlement_ref: dict[str, Any]
     payload: dict[str, Any]
+    recipe_key: str
     source_type: str
     source_ref: dict[str, Any]
     requested_by: str
@@ -94,6 +103,7 @@ class JobRead(BaseModel):
     priority: int
     attempts: int
     max_attempts: int
+    target_agent_id: str | None
     claimed_by_agent_id: str | None
     claimed_until: datetime | None
     available_at: datetime
@@ -193,6 +203,9 @@ class ServiceNowSyncResult(BaseModel):
     fetched: int
     created: int
     updated: int
+    parsed: int = 0
+    queued: int = 0
+    writebacks: int = 0
     message: str
 
 
@@ -205,10 +218,13 @@ class ServiceNowTicketRead(BaseModel):
     table_name: str
     requestor: str
     short_description: str
+    description: str
     state: str
     assignment_group: str
     status: str
+    parsed_payload: dict[str, Any]
     created_job_ids: list[str]
+    writeback_status: str
     raw: dict[str, Any]
     last_error: str
     last_seen_at: datetime
@@ -225,3 +241,9 @@ class ServiceNowTicketEventRead(BaseModel):
     message: str
     payload: dict[str, Any]
     created_at: datetime
+
+
+class ServiceNowWorkerStatusRead(BaseModel):
+    poll_interval_seconds: int
+    service_now_queue: dict[str, int]
+    bot_job_queue: dict[str, int]

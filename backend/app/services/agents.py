@@ -23,6 +23,8 @@ async def register_agent(session: AsyncSession, data: AgentRegister) -> tuple[Au
         os=data.os,
         version=data.version,
         capabilities=sorted(set(data.capabilities)),
+        supported_app_keys=sorted(set(data.supported_app_keys)),
+        supported_recipe_keys=sorted(set(data.supported_recipe_keys)),
         token_hash=hash_token(token),
         status=AgentStatus.ONLINE.value,
         last_seen_at=utcnow(),
@@ -52,6 +54,10 @@ async def heartbeat_agent(
     agent.last_seen_at = utcnow()
     if data.capabilities is not None:
         agent.capabilities = sorted(set(data.capabilities))
+    if data.supported_app_keys is not None:
+        agent.supported_app_keys = sorted(set(data.supported_app_keys))
+    if data.supported_recipe_keys is not None:
+        agent.supported_recipe_keys = sorted(set(data.supported_recipe_keys))
     await session.commit()
     await session.refresh(agent)
     return agent
@@ -60,4 +66,3 @@ async def heartbeat_agent(
 async def list_agents(session: AsyncSession) -> list[AutomationAgent]:
     result = await session.execute(select(AutomationAgent).order_by(AutomationAgent.name))
     return list(result.scalars())
-

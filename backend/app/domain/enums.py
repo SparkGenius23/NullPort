@@ -6,6 +6,7 @@ from enum import StrEnum
 class Action(StrEnum):
     GRANT = "grant"
     REMOVE = "remove"
+    DISABLE = "disable"
 
 
 class RuntimeType(StrEnum):
@@ -62,4 +63,3 @@ TERMINAL_JOB_STATUSES = {
 
 
 RETRYABLE_JOB_STATUSES = {JobStatus.TECHNICAL_ERROR}
-

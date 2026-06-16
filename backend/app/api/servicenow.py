@@ -9,6 +9,7 @@ from app.domain.schemas import (
     ServiceNowTestResult,
     ServiceNowTicketEventRead,
     ServiceNowTicketRead,
+    ServiceNowWorkerStatusRead,
 )
 from app.services import servicenow as service
 
@@ -18,6 +19,11 @@ router = APIRouter(prefix="/servicenow", tags=["servicenow"])
 @router.get("/connection", response_model=ServiceNowConnectionRead)
 async def get_connection():
     return service.connection_summary()
+
+
+@router.get("/worker/status", response_model=ServiceNowWorkerStatusRead)
+async def worker_status(session: SessionDep):
+    return await service.queue_status(session)
 
 
 @router.post("/connection/test", response_model=ServiceNowTestResult)
@@ -38,4 +44,3 @@ async def list_tickets(session: SessionDep, limit: int = Query(default=100, ge=1
 @router.get("/tickets/{ticket_id}/events", response_model=list[ServiceNowTicketEventRead])
 async def list_ticket_events(ticket_id: str, session: SessionDep):
     return await service.list_ticket_events(session, ticket_id)
-

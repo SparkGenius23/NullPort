@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     servicenow_table: str = "incident"
     servicenow_assignment_query: str = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
     servicenow_limit: int = 25
+    service_now_worker_poll_seconds: int = 10
 
 
 @lru_cache(maxsize=1)

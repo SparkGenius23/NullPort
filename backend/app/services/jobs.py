@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.db.base import utcnow
@@ -37,18 +38,22 @@ async def create_job(session: AsyncSession, data: JobCreate) -> AutomationJob:
     )
     ensure_action_allowed(app, data.action)
 
+    recipe_key = data.recipe_key or resolve_recipe_key(app, data.action, data.entitlement_ref)
+
     job = AutomationJob(
         application_id=app.id,
         action=data.action.value,
         user_ref=data.user_ref,
         entitlement_ref=data.entitlement_ref,
         payload=data.payload,
+        recipe_key=recipe_key,
         source_type=data.source_type,
         source_ref=data.source_ref,
         requested_by=data.requested_by,
         approval_ref=data.approval_ref,
         priority=data.priority,
         max_attempts=data.max_attempts,
+        target_agent_id=data.target_agent_id,
         status=JobStatus.QUEUED.value,
         available_at=utcnow(),
     )
@@ -121,13 +126,19 @@ async def claim_jobs(
             AutomationJob.available_at <= now,
             TargetApplication.enabled.is_(True),
             TargetApplication.required_capability.in_(capabilities),
+            or_(AutomationJob.target_agent_id.is_(None), AutomationJob.target_agent_id == agent.id),
         )
+        .options(selectinload(AutomationJob.application))
         .order_by(AutomationJob.priority.desc(), AutomationJob.created_at)
-        .limit(limit)
+        .limit(max(limit * 10, 50))
         .with_for_update(skip_locked=True)
     )
     result = await session.execute(stmt)
-    jobs = list(result.scalars())
+    jobs = [
+        job
+        for job in result.scalars()
+        if agent_supports_job(agent, job, job.application)
+    ][:limit]
 
     for job in jobs:
         job.status = JobStatus.CLAIMED.value
@@ -290,3 +301,33 @@ def ensure_agent_owns_job(agent: AutomationAgent, job: AutomationJob) -> None:
     if job.claimed_by_agent_id != agent.id:
         raise ForbiddenError(f"agent '{agent.id}' does not own job '{job.id}'")
 
+
+def resolve_recipe_key(app: TargetApplication, action: Action, entitlement_ref: dict) -> str:
+    role = str(entitlement_ref.get("role", ""))
+    if app.app_key == "payroll_management":
+        if action == Action.GRANT and role.lower() == "payroll admin":
+            return "elevated_grant_payroll_admin_confirm"
+        if action == Action.GRANT:
+            return "standard_grant_role"
+        if action == Action.REMOVE:
+            return "standard_remove_role"
+        if action == Action.DISABLE:
+            return "disable_account_confirm"
+    return app.active_recipe or "default"
+
+
+def agent_supports_job(agent: AutomationAgent, job: AutomationJob, app: TargetApplication) -> bool:
+    if app.required_capability not in set(agent.capabilities or []):
+        return False
+
+    supported_apps = set(agent.supported_app_keys or [])
+    if supported_apps and "*" not in supported_apps and app.app_key not in supported_apps:
+        return False
+
+    supported_recipes = set(agent.supported_recipe_keys or [])
+    if supported_recipes and "*" not in supported_recipes:
+        app_wildcard = f"{app.app_key}:*"
+        if job.recipe_key not in supported_recipes and app_wildcard not in supported_recipes:
+            return False
+
+    return True

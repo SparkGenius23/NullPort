@@ -143,6 +143,78 @@ def test_remove_technical_error_escalates_without_retry():
     anyio.run(_remove_technical_error_escalates_without_retry)
 
 
+def test_bot_claim_filters_supported_apps_and_recipes():
+    anyio.run(_bot_claim_filters_supported_apps_and_recipes)
+
+
+async def _bot_claim_filters_supported_apps_and_recipes():
+    async with app_client() as client:
+        for app_key, display_name in [
+            ("payroll_management", "Payroll Management App"),
+            ("expense_management", "Expense Management App"),
+        ]:
+            response = await client.post(
+                "/api/v1/applications",
+                json={
+                    "app_key": app_key,
+                    "display_name": display_name,
+                    "runtime_type": "desktop_fla_ui",
+                    "required_capability": "desktop_fla_ui",
+                    "active_recipe": "standard_grant_role",
+                },
+            )
+            assert response.status_code == 201
+
+        token = (
+            await client.post(
+                "/api/v1/agents/register",
+                json={
+                    "name": "payroll-bot-01",
+                    "hostname": "win-vm-01",
+                    "os": "windows",
+                    "capabilities": ["desktop_fla_ui"],
+                    "supported_app_keys": ["payroll_management"],
+                    "supported_recipe_keys": ["standard_grant_role"],
+                },
+            )
+        ).json()["token"]
+
+        payroll_job = (
+            await client.post(
+                "/api/v1/jobs",
+                json={
+                    "app_key": "payroll_management",
+                    "action": "grant",
+                    "user_ref": {"employee_id": "E1007"},
+                    "entitlement_ref": {"role": "Payroll Viewer"},
+                    "recipe_key": "standard_grant_role",
+                },
+            )
+        ).json()
+        expense_job = (
+            await client.post(
+                "/api/v1/jobs",
+                json={
+                    "app_key": "expense_management",
+                    "action": "grant",
+                    "user_ref": {"employee_id": "E1007"},
+                    "entitlement_ref": {"role": "Expense Viewer"},
+                    "recipe_key": "standard_grant_role",
+                },
+            )
+        ).json()
+
+        claim_response = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 10},
+            headers={"X-Agent-Token": token},
+        )
+        assert claim_response.status_code == 200
+        claimed_jobs = claim_response.json()["jobs"]
+        assert [job["id"] for job in claimed_jobs] == [payroll_job["id"]]
+        assert claimed_jobs[0]["id"] != expense_job["id"]
+
+
 async def _remove_technical_error_escalates_without_retry():
     async with app_client() as client:
         await client.post(

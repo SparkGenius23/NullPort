@@ -3,17 +3,30 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.base import utcnow
-from app.db.models import ServiceNowTicket, ServiceNowTicketEvent
+from app.db.models import AutomationAgent, AutomationJob, ServiceNowTicket, ServiceNowTicketEvent
+from app.domain.enums import Action, JobStatus, TERMINAL_JOB_STATUSES
+from app.domain.schemas import JobCreate
+from app.services.applications import PAYROLL_APP_KEY, ensure_payroll_demo_application
 from app.services.exceptions import ConflictError, NotFoundError, UpstreamError
+from app.services.jobs import create_job
+
+
+FIELD_RE = re.compile(r"(?:^|[|\n\r])\s*([a-zA-Z_]+)\s*=\s*([^|\n\r]+)")
+SUCCESS_WRITEBACK_STATUSES = {
+    JobStatus.SUCCEEDED.value,
+    JobStatus.ALREADY_PRESENT.value,
+    JobStatus.ALREADY_ABSENT.value,
+}
 
 
 @dataclass(frozen=True)
@@ -173,10 +186,12 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
         ticket.table_name = cfg.table
         ticket.requestor = _field(record, "requested_for") or _field(record, "opened_by")
         ticket.short_description = _field(record, "short_description")
+        ticket.description = _field(record, "description")
         ticket.state = _field(record, "state")
         ticket.assignment_group = _field(record, "assignment_group")
         ticket.raw = record
-        ticket.status = "synced"
+        if ticket.status not in {"job_queued", "writeback_pending", "closed", "escalated"}:
+            ticket.status = "synced"
         ticket.last_seen_at = utcnow()
 
         session.add(
@@ -188,17 +203,26 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
                     "state": ticket.state,
                     "assignment_group": ticket.assignment_group,
                     "short_description": ticket.short_description,
+                    "description": ticket.description,
                 },
             )
         )
 
     await session.commit()
+    parsed, queued = await process_ticket_queue(session)
+    writebacks = await process_completed_ticket_writebacks(session, cfg=cfg)
     return {
         "ok": True,
         "fetched": len(records),
         "created": created,
         "updated": updated,
-        "message": f"Fetched {len(records)} ServiceNow ticket(s).",
+        "parsed": parsed,
+        "queued": queued,
+        "writebacks": writebacks,
+        "message": (
+            f"Fetched {len(records)} ServiceNow ticket(s); "
+            f"parsed {parsed}; queued {queued}; writebacks {writebacks}."
+        ),
     }
 
 
@@ -224,6 +248,317 @@ async def list_ticket_events(session: AsyncSession, ticket_id: str) -> list[Serv
         .order_by(ServiceNowTicketEvent.created_at)
     )
     return list(result.scalars())
+
+
+async def process_ticket_queue(session: AsyncSession, *, limit: int = 100) -> tuple[int, int]:
+    await ensure_payroll_demo_application(session)
+    result = await session.execute(
+        select(ServiceNowTicket)
+        .where(ServiceNowTicket.status.not_in(["job_queued", "writeback_pending", "closed", "escalated"]))
+        .order_by(ServiceNowTicket.created_at)
+        .limit(limit)
+    )
+    tickets = list(result.scalars())
+    parsed = 0
+    queued = 0
+
+    for ticket in tickets:
+        if ticket.created_job_ids:
+            continue
+
+        existing_job = await find_existing_job_for_ticket(session, ticket)
+        if existing_job:
+            ticket.created_job_ids = [existing_job.id]
+            ticket.status = "job_queued"
+            ticket.writeback_status = "waiting_for_job"
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="job_queued",
+                    message="existing job linked to ticket",
+                    payload={"job_id": existing_job.id},
+                )
+            )
+            queued += 1
+            continue
+
+        try:
+            payload = parse_payroll_ticket(ticket.short_description, ticket.description)
+        except TicketParseError as exc:
+            ticket.status = "parse_failed"
+            ticket.last_error = str(exc)
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="parse_failed",
+                    message=str(exc),
+                    payload={
+                        "short_description": ticket.short_description,
+                        "description": ticket.description,
+                    },
+                )
+            )
+            continue
+
+        parsed += 1
+        ticket.parsed_payload = payload
+        ticket.last_error = ""
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="parsed",
+                message="structured payroll request parsed",
+                payload=payload,
+            )
+        )
+
+        target_agent_id = await resolve_target_agent_id(session, payload.get("target_bot", ""))
+        job = await create_job(
+            session,
+            JobCreate(
+                app_key=payload["app_key"],
+                action=Action(payload["action"]),
+                user_ref={
+                    "employee_id": payload["employee_id"],
+                    "email": payload.get("email", ""),
+                },
+                entitlement_ref={"role": payload.get("role", "")},
+                payload={"servicenow": payload},
+                recipe_key=payload["recipe_key"],
+                source_type="servicenow",
+                source_ref={
+                    "ticket_id": ticket.id,
+                    "number": ticket.number,
+                    "sys_id": ticket.sys_id,
+                    "table": ticket.table_name,
+                },
+                requested_by=ticket.requestor,
+                approval_ref=ticket.number,
+                priority=10,
+                target_agent_id=target_agent_id,
+            ),
+        )
+        ticket.created_job_ids = [job.id]
+        ticket.status = "job_queued"
+        ticket.writeback_status = "waiting_for_job"
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="job_queued",
+                message=f"automation job queued for {payload['employee_id']}",
+                payload={"job_id": job.id, "recipe_key": job.recipe_key},
+            )
+        )
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="writeback_pending",
+                message="ServiceNow writeback will run after bot completion",
+                payload={"job_id": job.id},
+            )
+        )
+        queued += 1
+
+    await session.commit()
+    return parsed, queued
+
+
+async def process_completed_ticket_writebacks(
+    session: AsyncSession,
+    *,
+    settings: Settings | None = None,
+    cfg: ServiceNowRuntimeConfig | None = None,
+    limit: int = 100,
+) -> int:
+    cfg = cfg or get_runtime_config(settings)
+    result = await session.execute(
+        select(ServiceNowTicket)
+        .where(
+            ServiceNowTicket.status.in_(["job_queued", "writeback_pending"]),
+            ServiceNowTicket.writeback_status != "complete",
+        )
+        .order_by(ServiceNowTicket.updated_at)
+        .limit(limit)
+    )
+    writebacks = 0
+    for ticket in result.scalars():
+        job_ids = [job_id for job_id in ticket.created_job_ids if isinstance(job_id, str)]
+        if not job_ids:
+            continue
+        jobs_result = await session.execute(select(AutomationJob).where(AutomationJob.id.in_(job_ids)))
+        jobs = list(jobs_result.scalars())
+        if len(jobs) != len(job_ids):
+            continue
+        statuses = {job.status for job in jobs}
+        if any(JobStatus(status) not in TERMINAL_JOB_STATUSES for status in statuses):
+            continue
+
+        success = statuses.issubset(SUCCESS_WRITEBACK_STATUSES)
+        ticket.status = "closed" if success else "escalated"
+        ticket.writeback_status = "complete" if success else "escalated"
+        ticket.last_error = "" if success else summarize_jobs(jobs)
+
+        payload = build_writeback_payload(ticket, jobs, success=success)
+        try:
+            await _patch_record(cfg, ticket.table_name, ticket.sys_id, payload)
+        except UpstreamError as exc:
+            ticket.status = "writeback_failed"
+            ticket.writeback_status = "failed"
+            ticket.last_error = str(exc)
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="writeback_failed",
+                    message=str(exc),
+                    payload={"job_ids": job_ids},
+                )
+            )
+            continue
+
+        event_type = "closed" if success else "escalated"
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type=event_type,
+                message="ServiceNow ticket closed" if success else "ServiceNow ticket left open for human review",
+                payload={
+                    "job_ids": job_ids,
+                    "statuses": sorted(statuses),
+                    "writeback": payload,
+                },
+            )
+        )
+        writebacks += 1
+
+    await session.commit()
+    return writebacks
+
+
+async def queue_status(session: AsyncSession, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    ticket_rows = await session.execute(
+        select(ServiceNowTicket.status, func.count(ServiceNowTicket.id)).group_by(ServiceNowTicket.status)
+    )
+    job_rows = await session.execute(
+        select(AutomationJob.status, func.count(AutomationJob.id)).group_by(AutomationJob.status)
+    )
+    return {
+        "poll_interval_seconds": settings.service_now_worker_poll_seconds,
+        "service_now_queue": {status: count for status, count in ticket_rows.all()},
+        "bot_job_queue": {status: count for status, count in job_rows.all()},
+    }
+
+
+class TicketParseError(ValueError):
+    pass
+
+
+def parse_payroll_ticket(short_description: str, description: str = "") -> dict[str, str]:
+    text = "\n".join(part for part in [short_description, description] if part)
+    fields = {key.strip().lower(): value.strip() for key, value in FIELD_RE.findall(text)}
+    if not fields:
+        raise TicketParseError("ticket does not contain structured IAM POC fields")
+
+    app_key = fields.get("app") or fields.get("app_key") or fields.get("application")
+    employee_id = fields.get("employee") or fields.get("employee_id") or fields.get("user")
+    action_value = (fields.get("action") or "").lower()
+    role = fields.get("role") or fields.get("entitlement") or ""
+    email = fields.get("email") or ""
+    target_bot = fields.get("target_bot") or fields.get("bot") or ""
+
+    missing = [
+        label
+        for label, value in {
+            "app": app_key,
+            "employee": employee_id,
+            "action": action_value,
+        }.items()
+        if not value
+    ]
+    if missing:
+        raise TicketParseError(f"ticket missing required field(s): {', '.join(missing)}")
+    if app_key != PAYROLL_APP_KEY:
+        raise TicketParseError(f"unsupported app '{app_key}'")
+    try:
+        action = Action(action_value)
+    except ValueError as exc:
+        raise TicketParseError(f"unsupported action '{action_value}'") from exc
+    if action in {Action.GRANT, Action.REMOVE} and not role:
+        raise TicketParseError("ticket missing required field(s): role")
+
+    recipe_key = recipe_key_for_request(action, role)
+    return {
+        "app_key": app_key,
+        "employee_id": employee_id,
+        "email": email,
+        "action": action.value,
+        "role": role,
+        "recipe_key": recipe_key,
+        "target_bot": target_bot,
+    }
+
+
+def recipe_key_for_request(action: Action, role: str) -> str:
+    if action == Action.GRANT and role.lower() == "payroll admin":
+        return "elevated_grant_payroll_admin_confirm"
+    if action == Action.GRANT:
+        return "standard_grant_role"
+    if action == Action.REMOVE:
+        return "standard_remove_role"
+    return "disable_account_confirm"
+
+
+async def resolve_target_agent_id(session: AsyncSession, target_bot: str) -> str | None:
+    if not target_bot:
+        return None
+    result = await session.execute(select(AutomationAgent).where(AutomationAgent.name == target_bot))
+    agent = result.scalar_one_or_none()
+    return agent.id if agent else None
+
+
+async def find_existing_job_for_ticket(session: AsyncSession, ticket: ServiceNowTicket) -> AutomationJob | None:
+    result = await session.execute(
+        select(AutomationJob)
+        .where(AutomationJob.source_type == "servicenow")
+        .order_by(AutomationJob.created_at.desc())
+        .limit(500)
+    )
+    for job in result.scalars():
+        source_ref = job.source_ref or {}
+        if source_ref.get("ticket_id") == ticket.id or (
+            ticket.sys_id and source_ref.get("sys_id") == ticket.sys_id
+        ):
+            return job
+    return None
+
+
+def build_writeback_payload(ticket: ServiceNowTicket, jobs: list[AutomationJob], *, success: bool) -> dict[str, str]:
+    summary = summarize_jobs(jobs)
+    note = (
+        f"IAM POC automation completed for {ticket.number}.\n{summary}"
+        if success
+        else f"IAM POC automation needs review for {ticket.number}.\n{summary}"
+    )
+    payload = {"work_notes": note}
+    if success:
+        payload.update(
+            {
+                "state": "6",
+                "close_code": "Solved (Permanently)",
+                "close_notes": note,
+            }
+        )
+    return payload
+
+
+def summarize_jobs(jobs: list[AutomationJob]) -> str:
+    lines = []
+    for job in jobs:
+        employee = job.user_ref.get("employee_id", "")
+        role = job.entitlement_ref.get("role", "")
+        message = (job.result_summary or {}).get("message") or job.last_error or ""
+        lines.append(f"- {job.action} {role or 'account'} for {employee}: {job.status}. {message}".strip())
+    return "\n".join(lines)
 
 
 async def _fetch_records(cfg: ServiceNowRuntimeConfig, *, limit: int) -> list[dict[str, Any]]:
@@ -252,6 +587,26 @@ async def _fetch_records(cfg: ServiceNowRuntimeConfig, *, limit: int) -> list[di
     if not isinstance(result, list):
         raise ConflictError("ServiceNow table API returned an unexpected response")
     return [row for row in result if isinstance(row, dict)]
+
+
+async def _patch_record(cfg: ServiceNowRuntimeConfig, table: str, sys_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    url = f"{cfg.instance_url}/api/now/table/{table}/{sys_id}"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            response = await client.patch(url, json=payload, auth=(cfg.username, cfg.password))
+            response.raise_for_status()
+            body = response.json() if response.content else {}
+        except httpx.TimeoutException as exc:
+            raise UpstreamError("ServiceNow writeback timed out.") from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            reason = exc.response.reason_phrase
+            raise UpstreamError(f"ServiceNow writeback returned HTTP {status} {reason}.") from exc
+        except httpx.RequestError as exc:
+            raise UpstreamError(f"ServiceNow writeback failed: {exc.__class__.__name__}.") from exc
+        except ValueError as exc:
+            raise UpstreamError("ServiceNow writeback returned a response that was not valid JSON.") from exc
+    return body
 
 
 def _field(record: dict[str, Any], name: str) -> str:
