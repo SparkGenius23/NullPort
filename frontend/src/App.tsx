@@ -29,6 +29,7 @@ import {
   listApplications,
   listJobs,
   listServiceNowTickets,
+  runServiceNowWriteback,
   ServiceNowTicket,
   syncServiceNowTickets,
   testServiceNowConnection
@@ -169,7 +170,8 @@ export function App() {
               table={snowConnection.data?.table ?? ""}
               query={snowConnection.data?.assignment_query ?? ""}
               pollSeconds={workerStatus.data?.poll_interval_seconds ?? 10}
-              serviceNowQueue={workerStatus.data?.service_now_queue ?? {}}
+              serviceNowIntakeQueue={workerStatus.data?.service_now_intake_queue ?? workerStatus.data?.service_now_queue ?? {}}
+              serviceNowWritebackQueue={workerStatus.data?.service_now_writeback_queue ?? {}}
               botJobQueue={workerStatus.data?.bot_job_queue ?? {}}
             />
             <div className="grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
@@ -268,7 +270,8 @@ function ServiceNowPanel({
   table,
   query,
   pollSeconds,
-  serviceNowQueue,
+  serviceNowIntakeQueue,
+  serviceNowWritebackQueue,
   botJobQueue
 }: {
   configured: boolean;
@@ -276,7 +279,8 @@ function ServiceNowPanel({
   table: string;
   query: string;
   pollSeconds: number;
-  serviceNowQueue: Record<string, number>;
+  serviceNowIntakeQueue: Record<string, number>;
+  serviceNowWritebackQueue: Record<string, number>;
   botJobQueue: Record<string, number>;
 }) {
   const queryClient = useQueryClient();
@@ -292,8 +296,8 @@ function ServiceNowPanel({
   const syncMutation = useMutation({
     mutationFn: syncServiceNowTickets,
     onSuccess: (data) => {
-      toast.success("ServiceNow worker cycle complete", {
-        description: `Fetched ${data.fetched}; parsed ${data.parsed}; queued ${data.queued}; writebacks ${data.writebacks}.`
+      toast.success("ServiceNow intake complete", {
+        description: `Fetched ${data.fetched}; parsed ${data.parsed}; queued ${data.queued}.`
       });
     },
     onError: (error) => {
@@ -305,13 +309,29 @@ function ServiceNowPanel({
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     }
   });
-  const busy = testMutation.isPending || syncMutation.isPending;
+  const writebackMutation = useMutation({
+    mutationFn: runServiceNowWriteback,
+    onSuccess: (data) => {
+      toast.success("ServiceNow writeback complete", {
+        description: `Processed ${data.writebacks} upstream update(s).`
+      });
+    },
+    onError: (error) => {
+      toast.error("ServiceNow writeback failed", { description: errorMessage(error) });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
+      void queryClient.invalidateQueries({ queryKey: ["servicenow-worker-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    }
+  });
+  const busy = testMutation.isPending || syncMutation.isPending || writebackMutation.isPending;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>ServiceNow Worker</CardTitle>
-        <CardDescription>Poll interval {pollSeconds}s, single intake worker.</CardDescription>
+        <CardTitle>ServiceNow Workers</CardTitle>
+        <CardDescription>Intake polls every {pollSeconds}s; writeback runs separately after bot completion.</CardDescription>
         <CardAction><StatusBadge status={configured ? "configured" : "missing_config"} /></CardAction>
       </CardHeader>
       <CardContent className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
@@ -320,8 +340,9 @@ function ServiceNowPanel({
           <Info label="Table" value={table || "incident"} />
           <Info label="Query" value={query || "Not configured"} />
         </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          <QueueCounts title="service_now_queue" counts={serviceNowQueue} />
+        <div className="grid gap-3 md:grid-cols-3">
+          <QueueCounts title="service_now_intake" counts={serviceNowIntakeQueue} />
+          <QueueCounts title="service_now_writeback" counts={serviceNowWritebackQueue} />
           <QueueCounts title="bot_job_queue" counts={botJobQueue} />
         </div>
         <div className="flex flex-col gap-2 sm:flex-row lg:col-span-2">
@@ -331,7 +352,11 @@ function ServiceNowPanel({
           </Button>
           <Button onClick={() => syncMutation.mutate()} disabled={busy || !configured} variant="outline">
             <RefreshCw data-icon="inline-start" className={syncMutation.isPending ? "animate-spin" : undefined} />
-            {syncMutation.isPending ? "Running" : "Run Worker Cycle"}
+            {syncMutation.isPending ? "Running Intake" : "Run Intake"}
+          </Button>
+          <Button onClick={() => writebackMutation.mutate()} disabled={busy || !configured} variant="outline">
+            <RefreshCw data-icon="inline-start" className={writebackMutation.isPending ? "animate-spin" : undefined} />
+            {writebackMutation.isPending ? "Running Writeback" : "Run Writeback"}
           </Button>
         </div>
       </CardContent>
@@ -574,6 +599,8 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
     enabled: Boolean(ticket)
   });
   const createdJobs = ticket ? jobs.filter((job) => ticket.created_job_ids.includes(job.id)) : [];
+  const requestRows = ticket ? parsedRequests(ticket) : [];
+  const attachmentRows = ticket ? ticketAttachments(ticket) : [];
 
   return (
     <Card>
@@ -591,6 +618,8 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
               <Info label="Requestor" value={ticket.requestor || "Unknown"} />
               <Info label="Writeback" value={ticket.writeback_status} />
             </div>
+            {requestRows.length ? <RequestList requests={requestRows} /> : null}
+            {attachmentRows.length ? <AttachmentList attachments={attachmentRows} /> : null}
             <KeyValue title="Parsed Request" data={ticket.parsed_payload} />
             <MiniJobList title="Created Jobs" jobs={createdJobs} />
             <Timeline rows={(events.data ?? []).map(toTimelineRow)} />
@@ -600,6 +629,40 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function RequestList({ requests }: { requests: Array<Record<string, unknown>> }) {
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Parsed Requests</h3>
+      <div className="grid gap-2">
+        {requests.map((request, index) => (
+          <div key={`${request.employee_id ?? index}-${request.attachment_row ?? index}`} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm md:grid-cols-[1fr_1fr_1fr_auto]">
+            <Info label="Employee" value={String(request.employee_id ?? "")} />
+            <Info label="Action" value={String(request.action ?? "")} />
+            <Info label="Role" value={String(request.role ?? "account")} />
+            <StatusBadge status={String(request.recipe_key ?? "recipe")} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AttachmentList({ attachments }: { attachments: Array<Record<string, unknown>> }) {
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Request Attachments</h3>
+      <div className="grid gap-2">
+        {attachments.map((attachment, index) => (
+          <div key={String(attachment.sys_id ?? index)} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
+            <span className="min-w-0 truncate font-medium">{String(attachment.file_name ?? "attachment")}</span>
+            <Badge variant="outline">{formatBytes(Number(attachment.size_bytes ?? 0))}</Badge>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -948,9 +1011,9 @@ function StatusBadge({ status }: { status: string }) {
   const variant =
     normalized.includes("error") || normalized.includes("dead") || normalized.includes("failed") || normalized.includes("missing")
       ? "destructive"
-      : normalized.includes("running") || normalized.includes("claimed") || normalized.includes("queued") || normalized.includes("pending")
+      : normalized.includes("running") || normalized.includes("claimed") || normalized.includes("queued") || normalized.includes("pending") || normalized.includes("waiting") || normalized.includes("in_progress")
         ? "secondary"
-        : normalized.includes("succeeded") || normalized.includes("closed") || normalized.includes("online") || normalized.includes("configured")
+      : normalized.includes("succeeded") || normalized.includes("closed") || normalized.includes("online") || normalized.includes("configured")
           ? "default"
           : "outline";
 
@@ -1006,11 +1069,30 @@ function botLabel(job: Job, lookup: Lookup, app?: Application) {
 }
 
 function parsedSummary(ticket: ServiceNowTicket) {
+  const requests = parsedRequests(ticket);
+  const first = requests[0];
+  if (!first) return ticket.short_description;
+  const employee = first.employee_id ? String(first.employee_id) : "";
+  const action = first.action ? String(first.action) : "";
+  const role = first.role ? String(first.role) : "";
+  const suffix = requests.length > 1 ? ` +${requests.length - 1}` : "";
+  return ([employee, action, role].filter(Boolean).join(" / ") || ticket.short_description) + suffix;
+}
+
+function parsedRequests(ticket: ServiceNowTicket): Array<Record<string, unknown>> {
   const payload = ticket.parsed_payload ?? {};
-  const employee = payload.employee_id ? String(payload.employee_id) : "";
-  const action = payload.action ? String(payload.action) : "";
-  const role = payload.role ? String(payload.role) : "";
-  return [employee, action, role].filter(Boolean).join(" / ") || ticket.short_description;
+  if (Array.isArray(payload.requests)) {
+    return payload.requests.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object");
+  }
+  if (payload.employee_id || payload.action || payload.role) {
+    return [payload];
+  }
+  return [];
+}
+
+function ticketAttachments(ticket: ServiceNowTicket): Array<Record<string, unknown>> {
+  const value = ticket.raw?.attachments;
+  return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
 }
 
 function formatDate(value: string) {

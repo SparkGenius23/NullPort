@@ -132,7 +132,9 @@ export type ServiceNowTicketEvent = {
 
 export type ServiceNowWorkerStatus = {
   poll_interval_seconds: number;
+  service_now_intake_queue: Record<string, number>;
   service_now_queue: Record<string, number>;
+  service_now_writeback_queue: Record<string, number>;
   bot_job_queue: Record<string, number>;
 };
 
@@ -232,7 +234,13 @@ export function testServiceNowConnection() {
 }
 
 export function syncServiceNowTickets() {
-  return request<ServiceNowSyncResult>("/servicenow/sync", {
+  return request<ServiceNowSyncResult>("/servicenow/intake/sync", {
+    method: "POST"
+  });
+}
+
+export function runServiceNowWriteback() {
+  return request<ServiceNowSyncResult>("/servicenow/writeback/run", {
     method: "POST"
   });
 }
