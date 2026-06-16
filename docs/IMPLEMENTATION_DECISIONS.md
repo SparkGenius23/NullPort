@@ -303,3 +303,24 @@ Reason:
 - Small commits make it easier to review or revert one slice without disturbing
   unrelated work.
 - Unverified code should not be committed as complete.
+
+## 18. Documentation Formats
+
+Decision: maintain the core planning and decision documents in both Markdown and
+HTML.
+
+Current paired documents:
+
+- `docs/ARCHITECTURE.md`
+- `docs/ARCHITECTURE.html`
+- `docs/IMPLEMENTATION_DECISIONS.md`
+- `docs/IMPLEMENTATION_DECISIONS.html`
+- `docs/SETUP.md`
+- `docs/SETUP.html`
+
+Reason:
+
+- Markdown is easiest to review in git.
+- HTML is easier to open in a browser during stakeholder walkthroughs.
+- The decision log is the place to record implementation choices made without
+  stopping the user for every low-risk coding decision.

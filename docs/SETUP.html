@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Access Automation Platform Setup Guide</title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #596579;
+      --line: #d8deea;
+      --panel: #f6f8fb;
+      --accent: #0f766e;
+    }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: #ffffff;
+      line-height: 1.55;
+    }
+    main {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 48px 28px 72px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 36px;
+      line-height: 1.1;
+      letter-spacing: 0;
+    }
+    h2 {
+      margin-top: 34px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      font-size: 22px;
+      letter-spacing: 0;
+    }
+    p, li {
+      font-size: 16px;
+    }
+    .muted {
+      color: var(--muted);
+    }
+    pre {
+      overflow-x: auto;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    code {
+      font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .topology {
+      border-left: 4px solid var(--accent);
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Setup Guide</h1>
+  <p class="muted">First local demo topology for the Access Automation Platform.</p>
+
+  <pre class="topology"><code>Arch Linux host:
+  - Docker Compose
+  - FastAPI backend
+  - PostgreSQL
+  - React/shadcn frontend
+
+Windows VM:
+  - Legacy Access Admin desktop demo
+  - LegacyAccessSidecar
+  - AccessAutomation.Agent</code></pre>
+
+  <h2>1. Linux Host Prerequisites</h2>
+  <pre><code>sudo pacman -Syu
+sudo pacman -S docker docker-compose nodejs npm pnpm python python-pip</code></pre>
+  <p>Enable Docker and add your user to the Docker group:</p>
+  <pre><code>sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"</code></pre>
+  <p>Log out and back in after changing groups, then check the tools:</p>
+  <pre><code>docker --version
+docker compose version
+node --version
+pnpm --version
+python --version</code></pre>
+
+  <h2>2. ServiceNow Credentials</h2>
+  <p>The backend reuses the existing root <code>.env</code> used by
+  <code>scripts/servicenow_cli.py</code>. Do not commit this file.</p>
+  <pre><code>SN_INSTANCE=devXXXXX.service-now.com
+SN_USER=admin
+SN_PASS=&lt;your-password&gt;</code></pre>
+  <p>Smoke test from the original repo root:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot
+scripts/servicenow_cli.py ping
+scripts/servicenow_cli.py list</code></pre>
+  <p>Default ServiceNow intake query:</p>
+  <pre><code>table: incident
+query: short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on</code></pre>
+
+  <h2>3. Run Platform With Docker Compose</h2>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+docker compose up --build</code></pre>
+  <pre><code>Backend OpenAPI: http://localhost:8000/docs
+Frontend UI:     http://localhost:5173
+Health:          http://localhost:8000/api/v1/health</code></pre>
+  <ol>
+    <li>Open the ServiceNow tab.</li>
+    <li>Confirm connection status is configured.</li>
+    <li>Click Test Connection.</li>
+    <li>Click Sync Tickets.</li>
+    <li>Select a ticket to see intake events.</li>
+  </ol>
+
+  <h2>4. Backend Local Development</h2>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -e ".[dev]"
+export AAP_DATABASE_URL='sqlite+aiosqlite:///./dev.db'
+export AAP_AUTO_CREATE_DB=true
+uvicorn app.main:app --reload</code></pre>
+  <p>Run tests against this repo's own Docker Compose PostgreSQL:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+docker compose up -d postgres
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/backend
+. .venv/bin/activate
+pytest</code></pre>
+
+  <h2>5. Frontend Local Development</h2>
+  <p>The frontend uses Vite, React, TanStack Query, and shadcn/ui Base UI primitives.</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/frontend
+pnpm install
+pnpm dev</code></pre>
+  <pre><code>http://localhost:5173</code></pre>
+  <p>Build check:</p>
+  <pre><code>pnpm build</code></pre>
+
+  <h2>6. Windows VM Prerequisites</h2>
+  <p>Inside the Windows VM, install .NET 8 SDK and mount the Linux shared folder,
+  for example as <code>Z:\</code>.</p>
+  <pre><code>cd Z:\desktop-demo
+dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
+dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>
+  <p>Run the desktop app:</p>
+  <pre><code>dotnet run --project .\LegacyAccessAdmin\LegacyAccessAdmin.csproj</code></pre>
+  <p>Run the sidecar:</p>
+  <pre><code>dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
+  --listen "http://0.0.0.0:5055" `
+  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --evidence-dir "Z:\evidence"</code></pre>
+
+  <h2>7. Register A Windows Agent</h2>
+  <pre><code>curl -X POST http://localhost:8000/api/v1/agents/register \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "win-vm-01",
+    "hostname": "win-vm-01",
+    "os": "windows",
+    "version": "0.1.0",
+    "capabilities": ["desktop_fla_ui"]
+  }'</code></pre>
+  <p>Save the returned token.</p>
+
+  <h2>8. Run The Windows Agent</h2>
+  <p>In PowerShell:</p>
+  <pre><code>$env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
+$env:AAP_AGENT_TOKEN = "&lt;token-returned-by-register&gt;"
+$env:AAP_AGENT_NAME = "win-vm-01"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"</code></pre>
+  <pre><code>dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj -- --once
+dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</code></pre>
+
+  <h2>9. Demo Checklist</h2>
+  <ol>
+    <li>Start Docker Compose on Linux.</li>
+    <li>Open the frontend.</li>
+    <li>Test ServiceNow connection.</li>
+    <li>Sync ServiceNow tickets.</li>
+    <li>Add <code>legacy_desktop_app</code> in Applications if not present.</li>
+    <li>Register the Windows agent and start it.</li>
+    <li>Queue a grant job for employee <code>E1001</code> and role <code>Payroll Viewer</code>.</li>
+    <li>Watch job status change in the UI.</li>
+    <li>Open job detail and confirm events/evidence.</li>
+  </ol>
+</main>
+</body>
+</html>

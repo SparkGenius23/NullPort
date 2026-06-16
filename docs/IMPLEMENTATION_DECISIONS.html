@@ -222,6 +222,21 @@ failed to create network access-automation-platform_default</code></pre>
   rather than one large final commit.</p>
   <p><strong>Reason:</strong> the platform has multiple moving parts and small
   commits make review/revert safer.</p>
+
+  <h2>18. Documentation Formats</h2>
+  <p><strong>Decision:</strong> maintain the core planning and decision documents
+  in both Markdown and HTML.</p>
+  <ul>
+    <li><code>docs/ARCHITECTURE.md</code></li>
+    <li><code>docs/ARCHITECTURE.html</code></li>
+    <li><code>docs/IMPLEMENTATION_DECISIONS.md</code></li>
+    <li><code>docs/IMPLEMENTATION_DECISIONS.html</code></li>
+    <li><code>docs/SETUP.md</code></li>
+    <li><code>docs/SETUP.html</code></li>
+  </ul>
+  <p><strong>Reason:</strong> Markdown is easiest to review in git, HTML is easy
+  to open in a browser during walkthroughs, and the decision log records coding
+  choices made without stopping the user for every low-risk detail.</p>
 </main>
 </body>
 </html>
