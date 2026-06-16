@@ -64,8 +64,10 @@ export type JobEvent = {
 
 export type EvidenceArtifact = {
   id: string;
+  job_id: string;
   file_name: string;
   content_type: string;
+  storage_path: string;
   sha256: string;
   size_bytes: number;
   label: string;
@@ -209,6 +211,10 @@ export function getJobEvents(jobId: string) {
 
 export function getJobEvidence(jobId: string) {
   return request<EvidenceArtifact[]>(`/jobs/${jobId}/evidence`);
+}
+
+export function getJobEvidenceContentUrl(jobId: string, artifactId: string) {
+  return `${apiBase}/jobs/${jobId}/evidence/${artifactId}/content`;
 }
 
 export function getServiceNowConnection() {

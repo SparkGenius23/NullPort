@@ -18,6 +18,7 @@ import {
   EvidenceArtifact,
   getHealthStatus,
   getJobEvidence,
+  getJobEvidenceContentUrl,
   getJobEvents,
   getServiceNowConnection,
   getServiceNowTicketEvents,
@@ -667,7 +668,7 @@ function JobDialog({
 
   return (
     <Dialog open={Boolean(job)} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="max-h-[88vh] overflow-y-auto border-border bg-popover shadow-2xl ring-2 ring-border sm:max-w-5xl">
         {job ? (
           <>
             <DialogHeader>
@@ -722,10 +723,43 @@ function RecipeList({ recipes }: { recipes: Array<Record<string, unknown>> }) {
 function EvidenceTable({ artifacts, loading }: { artifacts: EvidenceArtifact[]; loading: boolean }) {
   if (loading) return <Skeleton className="h-24 w-full" />;
   if (!artifacts.length) return <p className="text-sm text-muted-foreground">No evidence uploaded.</p>;
+  const imageArtifacts = artifacts.filter((artifact) => artifact.content_type.startsWith("image/"));
 
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-3">
       <h3 className="text-sm font-medium">Evidence</h3>
+      {imageArtifacts.length ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {imageArtifacts.map((artifact) => {
+            const imageUrl = getJobEvidenceContentUrl(artifact.job_id, artifact.id);
+            return (
+              <a
+                key={artifact.id}
+                href={imageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="group overflow-hidden rounded-lg border bg-card shadow-sm transition hover:border-primary"
+              >
+                <div className="flex items-center justify-between gap-3 border-b bg-muted px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{artifact.file_name}</p>
+                    <p className="text-xs text-muted-foreground">{artifact.label || "screenshot"} / {formatBytes(artifact.size_bytes)}</p>
+                  </div>
+                  <Badge variant="outline">open</Badge>
+                </div>
+                <div className="bg-background p-2">
+                  <img
+                    src={imageUrl}
+                    alt={`Evidence screenshot ${artifact.file_name}`}
+                    className="aspect-video w-full rounded-md border object-contain"
+                    loading="lazy"
+                  />
+                </div>
+              </a>
+            );
+          })}
+        </div>
+      ) : null}
       <Table>
         <TableHeader>
           <TableRow>

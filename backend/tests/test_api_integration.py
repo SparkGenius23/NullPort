@@ -120,6 +120,11 @@ async def _agent_claim_complete_and_evidence_flow():
         evidence_id = evidence_response.json()["id"]
         assert evidence_response.json()["sha256"]
 
+        content_response = await client.get(f"/api/v1/jobs/{job_id}/evidence/{evidence_id}/content")
+        assert content_response.status_code == 200
+        assert content_response.headers["content-type"] == "image/png"
+        assert content_response.content == b"fake-png-bytes"
+
         complete_response = await client.post(
             f"/api/v1/agent/jobs/{job_id}/complete",
             json={

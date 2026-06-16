@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, File, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from app.api.deps import AgentDep, SessionDep
@@ -19,6 +22,7 @@ from app.domain.schemas import (
     JobRead,
 )
 from app.services import evidence as evidence_service
+from app.services.exceptions import NotFoundError
 from app.services import jobs as service
 
 router = APIRouter(tags=["jobs"])
@@ -70,6 +74,31 @@ async def list_job_evidence(job_id: str, session: SessionDep):
     return list(result.scalars())
 
 
+@router.get("/jobs/{job_id}/evidence/{artifact_id}/content")
+async def get_job_evidence_content(job_id: str, artifact_id: str, session: SessionDep):
+    await service.get_job(session, job_id)
+    result = await session.execute(
+        select(EvidenceArtifact).where(
+            EvidenceArtifact.job_id == job_id,
+            EvidenceArtifact.id == artifact_id,
+        )
+    )
+    artifact = result.scalar_one_or_none()
+    if artifact is None:
+        raise NotFoundError("evidence artifact not found")
+
+    artifact_path = Path(artifact.storage_path)
+    if not artifact_path.is_file():
+        raise NotFoundError("evidence artifact file not found")
+
+    safe_file_name = artifact_path.name.replace('"', "")
+    return FileResponse(
+        artifact_path,
+        media_type=artifact.content_type,
+        headers={"Content-Disposition": f'inline; filename="{safe_file_name}"'},
+    )
+
+
 @router.post("/agent/jobs/claim", response_model=AgentClaimResponse)
 async def claim_jobs(data: AgentClaimRequest, session: SessionDep, agent: AgentDep):
     jobs = await service.claim_jobs(
@@ -105,4 +134,3 @@ async def complete_job(job_id: str, data: JobCompleteRequest, session: SessionDe
 @router.post("/agent/jobs/{job_id}/fail", response_model=JobRead)
 async def fail_job(job_id: str, data: JobFailRequest, session: SessionDep, agent: AgentDep):
     return await service.fail_job(session, job_id, data, agent=agent)
-
