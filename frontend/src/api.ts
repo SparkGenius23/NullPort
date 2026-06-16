@@ -1,4 +1,5 @@
 export type Action = "grant" | "remove";
+export type JobAction = Action | "disable";
 export type RuntimeType = "desktop_fla_ui" | "web_playwright" | "mainframe_3270";
 
 export type Application = {
@@ -7,8 +8,9 @@ export type Application = {
   display_name: string;
   runtime_type: RuntimeType;
   required_capability: string;
-  allowed_actions: Action[];
+  allowed_actions: JobAction[];
   active_recipe: string;
+  config: Record<string, unknown>;
   enabled: boolean;
 };
 
@@ -19,6 +21,8 @@ export type Agent = {
   os: string;
   version: string;
   capabilities: string[];
+  supported_app_keys: string[];
+  supported_recipe_keys: string[];
   status: "online" | "offline" | "disabled";
   last_seen_at: string | null;
 };
@@ -26,16 +30,27 @@ export type Agent = {
 export type Job = {
   id: string;
   application_id: string;
-  action: Action;
+  action: JobAction;
   user_ref: Record<string, unknown>;
   entitlement_ref: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  recipe_key: string;
+  source_type: string;
+  source_ref: Record<string, unknown>;
+  requested_by: string;
+  approval_ref: string;
   status: string;
+  priority: number;
   attempts: number;
   max_attempts: number;
+  target_agent_id: string | null;
   claimed_by_agent_id: string | null;
+  claimed_until: string | null;
+  available_at: string;
   last_error: string;
   result_summary: Record<string, unknown>;
   created_at: string;
+  updated_at: string;
   completed_at: string | null;
 };
 
@@ -77,6 +92,9 @@ export type ServiceNowSyncResult = {
   fetched: number;
   created: number;
   updated: number;
+  parsed: number;
+  queued: number;
+  writebacks: number;
   message: string;
 };
 
@@ -87,10 +105,14 @@ export type ServiceNowTicket = {
   table_name: string;
   requestor: string;
   short_description: string;
+  description: string;
   state: string;
   assignment_group: string;
   status: string;
+  parsed_payload: Record<string, unknown>;
   created_job_ids: string[];
+  writeback_status: string;
+  raw: Record<string, unknown>;
   last_error: string;
   last_seen_at: string;
   created_at: string;
@@ -104,6 +126,12 @@ export type ServiceNowTicketEvent = {
   message: string;
   payload: Record<string, unknown>;
   created_at: string;
+};
+
+export type ServiceNowWorkerStatus = {
+  poll_interval_seconds: number;
+  service_now_queue: Record<string, number>;
+  bot_job_queue: Record<string, number>;
 };
 
 const apiBase = import.meta.env.VITE_API_BASE ?? "/api/v1";
@@ -177,6 +205,10 @@ export function getJobEvidence(jobId: string) {
 
 export function getServiceNowConnection() {
   return request<ServiceNowConnection>("/servicenow/connection");
+}
+
+export function getServiceNowWorkerStatus() {
+  return request<ServiceNowWorkerStatus>("/servicenow/worker/status");
 }
 
 export function testServiceNowConnection() {
