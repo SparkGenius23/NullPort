@@ -4,7 +4,9 @@ param(
 
     [string]$ShareRoot = "Z:\",
 
-    [string]$BackendUrl = "http://192.168.122.1:8001/api/v1",
+    [string]$BackendUrl = "http://192.168.122.1:8000/api/v1",
+
+    [string]$AgentName = "payroll-bot-01",
 
     [switch]$Continuous
 )
@@ -73,6 +75,7 @@ function Wait-HttpHealthy {
 }
 
 $desktopRoot = Join-SharePath "access-automation-platform\samples\windows-desktop"
+$resetScript = Join-Path $desktopRoot "reset-payroll-data.ps1"
 $adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
 $sidecarProject = Join-Path $desktopRoot "LegacyAccessSidecar\LegacyAccessSidecar.csproj"
 $agentRoot = Join-SharePath "access-automation-platform\agents\windows\AccessAutomation.Agent"
@@ -99,6 +102,9 @@ New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
 
 Write-Host "Checking .NET SDK..."
 Invoke-Checked "dotnet" @("--info")
+
+Write-Host "Resetting payroll demo data..."
+Invoke-Checked "powershell.exe" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $resetScript)
 
 Write-Host "Building desktop demo app..."
 Invoke-Checked "dotnet" @("build", $adminProject)
@@ -176,7 +182,7 @@ Invoke-RestMethod -Uri "$BackendUrl/health" -TimeoutSec 10 | Format-List
 
 $env:AAP_BACKEND_URL = $BackendUrl
 $env:AAP_AGENT_TOKEN = $AgentToken
-$env:AAP_AGENT_NAME = "win11-qemu-desktop-01"
+$env:AAP_AGENT_NAME = $AgentName
 $env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"
 $env:AAP_CLAIM_LIMIT = "1"
 $env:AAP_POLL_SECONDS = "5"
