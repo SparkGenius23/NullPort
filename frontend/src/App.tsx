@@ -131,15 +131,15 @@ export function App() {
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Button onClick={refreshAll} variant="outline" disabled={anyFetching}>
+              <RefreshCw data-icon="inline-start" className={anyFetching ? "animate-spin" : undefined} />
+              {anyFetching ? "Refreshing" : "Refresh"}
+            </Button>
             <HealthPill
               checking={health.isFetching}
               error={health.error}
               status={health.data?.status ?? ""}
             />
-            <Button onClick={refreshAll} variant="outline" disabled={anyFetching}>
-              <RefreshCw data-icon="inline-start" className={anyFetching ? "animate-spin" : undefined} />
-              {anyFetching ? "Refreshing" : "Refresh"}
-            </Button>
           </div>
         </header>
 
