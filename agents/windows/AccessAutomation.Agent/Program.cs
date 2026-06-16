@@ -238,7 +238,7 @@ internal sealed record AgentOptions
     }
 }
 
-internal sealed class BackendClient
+internal sealed class BackendClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -269,7 +269,7 @@ internal sealed class BackendClient
         var response = await _client.PostAsJsonAsync("agent/jobs/claim", new { limit }, JsonOptions);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<ClaimResponse>(JsonOptions);
-        return body?.Jobs ?? Array.Empty<AgentJob>();
+        return body?.Jobs ?? [];
     }
 
     public async Task EventAsync(string jobId, string eventType, string message, object? payload = null)
@@ -322,9 +322,14 @@ internal sealed class BackendClient
         }, JsonOptions);
         response.EnsureSuccessStatusCode();
     }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+    }
 }
 
-internal sealed class SidecarClient
+internal sealed class SidecarClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -344,6 +349,11 @@ internal sealed class SidecarClient
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<SidecarOperationResponse>(JsonOptions)
                ?? throw new InvalidOperationException("sidecar returned no body");
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
     }
 }
 
