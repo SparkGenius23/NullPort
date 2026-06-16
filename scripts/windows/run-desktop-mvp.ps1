@@ -89,6 +89,8 @@ function Stop-ExistingProcess {
 
 $desktopRoot = Join-SharePath "access-automation-platform\samples\windows-desktop"
 $resetScript = Join-Path $desktopRoot "reset-payroll-data.ps1"
+$payrollSeedCsv = Join-Path $desktopRoot "payroll-users.seed.csv"
+$payrollRuntimeCsv = Join-Path $desktopRoot "payroll-users.csv"
 $adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
 $sidecarProject = Join-Path $desktopRoot "LegacyAccessSidecar\LegacyAccessSidecar.csproj"
 $agentRoot = Join-SharePath "access-automation-platform\agents\windows\AccessAutomation.Agent"
@@ -106,6 +108,8 @@ $localAgentDir = Join-Path $localRunRoot "AccessAutomation.Agent"
 $adminExe = Join-Path $localAdminDir "LegacyAccessAdmin.exe"
 $sidecarExe = Join-Path $localSidecarDir "LegacyAccessSidecar.exe"
 $agentExe = Join-Path $localAgentDir "AccessAutomation.Agent.exe"
+$localPayrollSeedCsv = Join-Path $localAdminDir "payroll-users.seed.csv"
+$localPayrollRuntimeCsv = Join-Path $localAdminDir "payroll-users.csv"
 
 Write-Host "Share root: $ShareRoot"
 Write-Host "Backend URL: $BackendUrl"
@@ -135,6 +139,8 @@ Stop-ExistingProcess -Name "LegacyAccessAdmin"
 Write-Host "Copying desktop app output to local temp run directory..."
 New-Item -ItemType Directory -Force -Path $localAdminDir, $localSidecarDir, $localAgentDir | Out-Null
 Copy-Item -Path (Join-Path $adminBuildDir "*") -Destination $localAdminDir -Recurse -Force
+Copy-Item -Path $payrollSeedCsv -Destination $localPayrollSeedCsv -Force
+Copy-Item -Path $payrollRuntimeCsv -Destination $localPayrollRuntimeCsv -Force
 
 Write-Host "Copying sidecar output to local temp run directory..."
 Copy-Item -Path (Join-Path $sidecarBuildDir "*") -Destination $localSidecarDir -Recurse -Force
@@ -142,9 +148,14 @@ Copy-Item -Path (Join-Path $sidecarBuildDir "*") -Destination $localSidecarDir -
 Write-Host "Copying agent output to local temp run directory..."
 Copy-Item -Path (Join-Path $agentBuildDir "*") -Destination $localAgentDir -Recurse -Force
 
-Write-Host "Starting Legacy Access Admin..."
-Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe)
+$env:AAP_PAYROLL_USERS_CSV = $localPayrollRuntimeCsv
+
+Write-Host "Starting Payroll Management App..."
+$adminProcess = Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe) -PassThru
 Start-Sleep -Seconds 3
+if ($adminProcess.HasExited) {
+    throw "Payroll Management App exited immediately. Expected CSV at $localPayrollRuntimeCsv"
+}
 
 $sidecarHealthy = $false
 $sidecarProcess = $null
