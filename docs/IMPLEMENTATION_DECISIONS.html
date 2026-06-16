@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Implementation Decisions Log</title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #596579;
+      --line: #d8deea;
+      --panel: #f6f8fb;
+      --accent: #0f766e;
+      --warn: #8a5a00;
+    }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: #ffffff;
+      line-height: 1.55;
+    }
+    main {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 48px 28px 72px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 36px;
+      line-height: 1.1;
+      letter-spacing: 0;
+    }
+    h2 {
+      margin-top: 34px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      font-size: 22px;
+      letter-spacing: 0;
+    }
+    p,
+    li {
+      color: var(--muted);
+    }
+    strong,
+    h1,
+    h2 {
+      color: var(--ink);
+    }
+    code {
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--panel);
+      color: var(--accent);
+      font-size: 0.94em;
+    }
+    pre {
+      overflow-x: auto;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #111827;
+      color: #e5e7eb;
+    }
+    pre code {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+    }
+    .meta {
+      margin-bottom: 30px;
+      color: var(--muted);
+    }
+    .note {
+      padding: 16px 18px;
+      border-left: 4px solid var(--accent);
+      border-radius: 6px;
+      background: var(--panel);
+    }
+    .warning {
+      border-left-color: var(--warn);
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Implementation Decisions Log</h1>
+  <p class="meta">Date: 2026-06-16</p>
+
+  <section class="note">
+    <strong>Purpose:</strong>
+    This document records engineering decisions made while implementing the
+    platform. Product and architecture decisions from the user interview are in
+    <code>docs/ARCHITECTURE.md</code>.
+  </section>
+
+  <h2>1. New Repo Location</h2>
+  <p><strong>Decision:</strong> create the implementation under
+  <code>access-automation-platform/</code> and initialize it as its own git
+  repository.</p>
+  <p><strong>Reason:</strong> keep the new product-shaped platform separate from
+  the existing <code>provisioning-engine</code> POC, allow independent commits,
+  and avoid deleting the earlier empty scaffold without explicit cleanup
+  approval.</p>
+
+  <h2>2. Backend Layout</h2>
+  <p><strong>Decision:</strong> use a modular FastAPI backend layout:
+  <code>app/api</code>, <code>app/core</code>, <code>app/db</code>,
+  <code>app/domain</code>, <code>app/services</code>, and
+  <code>app/workers</code>.</p>
+  <p><strong>Reason:</strong> keep API handlers thin, put state transitions in
+  testable services, and separate SQLAlchemy models from Pydantic schemas.</p>
+
+  <h2>3. Database Model Shape</h2>
+  <p><strong>Decision:</strong> start with first-class tables for applications,
+  agents, jobs, job events, evidence artifacts, and automation results.</p>
+  <p><strong>Reason:</strong> these are durable control-plane concepts and should
+  not be hidden inside opaque JSON blobs.</p>
+
+  <h2>4. Test Strategy</h2>
+  <p><strong>Decision:</strong> prefer integration tests with real FastAPI routes
+  and real SQLAlchemy sessions. Stub only external HTTP systems such as
+  ServiceNow.</p>
+  <p><strong>Current default:</strong> backend integration tests use this repo's
+  Docker Compose PostgreSQL container, not unrelated local containers. SQLite is
+  only an optional local development database.</p>
+
+  <h2>5. Retry Semantics</h2>
+  <p><strong>Decision:</strong> grant jobs may retry on technical errors;
+  removal jobs escalate instead of blindly retrying after technical errors.</p>
+  <p><strong>Reason:</strong> additive grants have lower blast radius. Re-running
+  removals can be unsafe after partial target-system changes.</p>
+
+  <h2>6. Evidence Storage Default</h2>
+  <p><strong>Decision:</strong> agents upload evidence to the main server. The
+  server stores files in managed local storage for the POC and stores metadata
+  and checksums in PostgreSQL.</p>
+  <p><strong>Reason:</strong> keep the first demo self-contained while preserving
+  the server as the system of record.</p>
+
+  <h2>7. External HTTP Test Stubbing</h2>
+  <p><strong>Decision:</strong> use <code>httpx</code> for outbound integrations
+  and <code>respx</code> for deterministic HTTP stubbing.</p>
+  <p><strong>Reason:</strong> this fits async clients cleanly. VCR-style recorded
+  fixtures can be added later when testing against a real ServiceNow PDI is
+  useful.</p>
+
+  <h2>8. First Windows Agent Recipe</h2>
+  <p><strong>Decision:</strong> make the first Windows agent recipe call the
+  existing <code>LegacyAccessSidecar</code> HTTP contract instead of embedding
+  FlaUI directly in the agent process.</p>
+  <p><strong>Reason:</strong> reuse the working desktop demo and keep the new
+  agent focused on polling, claiming, event reporting, evidence upload, and
+  completion.</p>
+
+  <h2>9. ServiceNow Credentials</h2>
+  <p><strong>Decision:</strong> read ServiceNow credentials from backend
+  environment variables and the existing root <code>.env</code>, rather than
+  storing passwords through the UI.</p>
+  <p>Supported names include <code>SN_INSTANCE</code>, <code>SN_USER</code>,
+  <code>SN_PASS</code>, plus backend-prefixed <code>AAP_SERVICENOW_*</code>
+  variables.</p>
+  <p>The default table/query intentionally match the existing ServiceNow CLI PDI
+  smoke flow: <code>incident</code> and
+  <code>short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on</code>.</p>
+
+  <h2>10. Frontend Component System</h2>
+  <p><strong>Decision:</strong> use shadcn/ui with <strong>Base UI</strong>
+  primitives, not Radix primitives.</p>
+  <p><strong>Reason:</strong> the user explicitly preferred latest shadcn with
+  Base UI. The dashboard should use source-controlled components rather than
+  hand-written custom table/card/button markup.</p>
+
+  <h2>11. Frontend Scope Expansion</h2>
+  <p><strong>Decision:</strong> include ServiceNow visibility in the first
+  dashboard, not only application/job/agent views.</p>
+  <p><strong>Reason:</strong> the stakeholder demo should start from ServiceNow
+  and show how tickets move through backend intake.</p>
+
+  <h2>12. ServiceNow Ticket Persistence</h2>
+  <p><strong>Decision:</strong> add <code>servicenow_tickets</code> and
+  <code>servicenow_ticket_events</code>.</p>
+  <p><strong>Reason:</strong> the UI needs a durable view of what the backend saw,
+  when it saw it, and how intake progressed.</p>
+
+  <h2>13. Test Database</h2>
+  <p><strong>Decision:</strong> use this repo's own Docker Compose PostgreSQL
+  service for backend integration tests.</p>
+  <p><strong>Default URL:</strong></p>
+  <pre><code>postgresql+asyncpg://access:access@127.0.0.1:5432/access_automation</code></pre>
+
+  <h2>14. Async SQLite Issue</h2>
+  <p><strong>Decision:</strong> do not use SQLite/aiosqlite for backend
+  integration tests in this environment.</p>
+  <p><strong>Reason:</strong> async SQLite commits and async schema creation hung
+  under the local Python 3.14 toolchain during verification.</p>
+
+  <h2>15. Docker Network Issue</h2>
+  <section class="note warning">
+    <p><strong>Observed issue:</strong></p>
+    <pre><code>iptables: No chain/target/match by that name
+failed to create network access-automation-platform_default</code></pre>
+    <p><strong>Decision:</strong> keep the app-owned Postgres service, but do not
+    commit a workaround tied to the current host firewall state. Fix Docker
+    networking separately.</p>
+  </section>
+
+  <h2>16. Verification Discipline</h2>
+  <p><strong>Decision:</strong> verify each implementation slice before committing
+  it.</p>
+  <ul>
+    <li>Backend syntax: <code>python -m compileall backend/app backend/alembic</code></li>
+    <li>Frontend build: <code>pnpm build</code></li>
+    <li>Backend integration tests: <code>pytest</code> against app-owned PostgreSQL once Docker networking is healthy</li>
+    <li>Frontend runtime/layout: Vite plus Playwright or Chrome DevTools</li>
+  </ul>
+
+  <h2>17. Commit Discipline</h2>
+  <p><strong>Decision:</strong> make small commits after coherent verified slices
+  rather than one large final commit.</p>
+  <p><strong>Reason:</strong> the platform has multiple moving parts and small
+  commits make review/revert safer.</p>
+</main>
+</body>
+</html>

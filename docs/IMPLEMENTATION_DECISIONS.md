@@ -69,11 +69,11 @@ Reason:
 
 Initial practical default:
 
-- Use SQLite/aiosqlite for fast local backend integration tests where SQL syntax
-  allows.
-- Keep Postgres as the production database and Docker Compose default.
-- Add Postgres-backed integration tests later if claim concurrency semantics need
-  database-specific validation.
+- Use this repo's own Docker Compose PostgreSQL container for backend integration
+  tests.
+- Do not use unrelated local Postgres containers from other projects.
+- Keep SQLite only as an optional quick local development database, not as the
+  integration-test target.
 
 ## 5. Retry Semantics
 
@@ -125,3 +125,181 @@ Reason:
 - Keeps the new agent focused on platform responsibilities: polling, claiming,
   event reporting, evidence upload, and completion.
 - Leaves room to move FlaUI code into child-process recipe plugins later.
+
+## 9. ServiceNow Credentials
+
+Decision: read ServiceNow credentials from backend environment variables and the
+existing root `.env` for the first implementation instead of storing the password
+from the UI.
+
+Reason:
+
+- Lets the UI show connection status and tickets without making the database a
+  password store.
+- Keeps the first demo simple while preserving the later path to Vault or another
+  secrets provider.
+
+Current variables:
+
+- Existing CLI-compatible names:
+  - `SN_INSTANCE`
+  - `SN_USER`
+  - `SN_PASS`
+- Backend-prefixed names:
+  - `AAP_SERVICENOW_INSTANCE_URL`
+  - `AAP_SERVICENOW_USERNAME`
+  - `AAP_SERVICENOW_PASSWORD`
+  - `AAP_SERVICENOW_TABLE`
+  - `AAP_SERVICENOW_ASSIGNMENT_QUERY`
+
+Default table/query intentionally match the existing ServiceNow CLI PDI smoke
+flow:
+
+- table: `incident`
+- query: `short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on`
+
+Previous planned variables remain supported:
+
+- `AAP_SERVICENOW_INSTANCE_URL`
+- `AAP_SERVICENOW_USERNAME`
+- `AAP_SERVICENOW_PASSWORD`
+- `AAP_SERVICENOW_TABLE`
+- `AAP_SERVICENOW_ASSIGNMENT_QUERY`
+
+## 10. Frontend Component System
+
+Decision: use shadcn/ui with **Base UI** primitives, not Radix primitives.
+
+Reason:
+
+- The user explicitly preferred latest shadcn with Base UI.
+- Base UI keeps the frontend aligned with the newest shadcn direction.
+- The dashboard should use source-controlled UI components rather than
+  hand-written custom table/card/button markup.
+
+Implementation notes:
+
+- Initialize shadcn in the Vite app with `--base base`.
+- Use shadcn components for cards, tables, badges, fields, inputs, tabs,
+  alerts, skeletons, and buttons.
+- Keep styling on semantic theme tokens in `src/styles.css`.
+
+## 11. Frontend Scope Expansion
+
+Decision: include ServiceNow visibility in the first dashboard, not only
+application/job/agent views.
+
+Reason:
+
+- The stakeholder demo should start from ServiceNow because that is the intake
+  system users recognize.
+- The UI should show how tickets move through the backend, not only the final
+  automation job.
+
+Initial UI tabs:
+
+- `ServiceNow`: connection status, test connection, sync tickets, ticket list,
+  and ticket intake events.
+- `Automation`: app registry, manual job queueing, jobs, job events, and
+  evidence.
+- `Agents`: agent status and capabilities.
+
+## 12. ServiceNow Ticket Persistence
+
+Decision: add ServiceNow ticket snapshot tables instead of only calling
+ServiceNow live from the UI.
+
+Tables:
+
+- `servicenow_tickets`
+- `servicenow_ticket_events`
+
+Reason:
+
+- The UI needs to show what the backend saw and when it saw it.
+- Ticket sync should leave an auditable intake trail.
+- Later attachment parsing and job expansion can attach events to the same
+  ticket timeline.
+
+## 13. Test Database
+
+Decision: backend integration tests should use this repo's own Docker Compose
+PostgreSQL service.
+
+Reason:
+
+- The user explicitly rejected using an unrelated existing Postgres container.
+- Production database target is PostgreSQL, so tests should exercise PostgreSQL
+  behavior.
+- Claim leases and concurrency semantics are database-sensitive.
+
+Default test URL:
+
+```text
+postgresql+asyncpg://access:access@127.0.0.1:5432/access_automation
+```
+
+Override variable:
+
+```text
+AAP_TEST_DATABASE_URL
+```
+
+## 14. Async SQLite Issue
+
+Decision: do not use SQLite/aiosqlite for backend integration tests in this
+environment.
+
+Reason:
+
+- Async SQLite commits and async schema creation hung under the local Python
+  3.14 toolchain during verification.
+- Synchronous SQLite schema creation worked, but the async app path still hung on
+  commit.
+- Using PostgreSQL avoids spending time on test infrastructure that does not
+  match the production target.
+
+## 15. Docker Network Issue
+
+Decision: keep the app-owned Postgres service in `docker-compose.yml`, but do
+not commit any workaround that depends on the current host firewall state.
+
+Observed issue:
+
+```text
+iptables: No chain/target/match by that name
+failed to create network access-automation-platform_default
+```
+
+Reason:
+
+- The failure is host Docker/firewall state, not application configuration.
+- The correct product repo shape is still to own a dedicated Postgres service.
+- We should fix Docker networking on the host separately instead of wiring the
+  app to another project's database.
+
+## 16. Verification Discipline
+
+Decision: verify each implementation slice before committing it.
+
+Current checks:
+
+- Backend syntax: `python -m compileall backend/app backend/alembic`
+- Frontend build: `pnpm build`
+- Backend integration tests: `pytest` against app-owned PostgreSQL once Docker
+  networking is healthy.
+- Frontend runtime/layout: run Vite and inspect with Playwright or Chrome
+  DevTools before considering the UI slice done.
+
+## 17. Commit Discipline
+
+Decision: make small commits after coherent verified slices instead of one final
+large commit.
+
+Reason:
+
+- The platform has multiple moving parts: backend, frontend, contracts, Windows
+  agent, docs, and tests.
+- Small commits make it easier to review or revert one slice without disturbing
+  unrelated work.
+- Unverified code should not be committed as complete.
