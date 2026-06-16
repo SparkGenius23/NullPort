@@ -245,5 +245,7 @@ class ServiceNowTicketEventRead(BaseModel):
 
 class ServiceNowWorkerStatusRead(BaseModel):
     poll_interval_seconds: int
+    service_now_intake_queue: dict[str, int]
     service_now_queue: dict[str, int]
+    service_now_writeback_queue: dict[str, int]
     bot_job_queue: dict[str, int]

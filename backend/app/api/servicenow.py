@@ -31,9 +31,19 @@ async def test_connection():
     return await service.test_connection()
 
 
+@router.post("/intake/sync", response_model=ServiceNowSyncResult)
+async def sync_intake(session: SessionDep):
+    return await service.sync_tickets(session)
+
+
 @router.post("/sync", response_model=ServiceNowSyncResult)
 async def sync_tickets(session: SessionDep):
     return await service.sync_tickets(session)
+
+
+@router.post("/writeback/run", response_model=ServiceNowSyncResult)
+async def run_writeback(session: SessionDep):
+    return await service.run_writeback_queue(session)
 
 
 @router.get("/tickets", response_model=list[ServiceNowTicketRead])

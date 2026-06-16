@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
+import io
 import os
 from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
+import zipfile
 
 import httpx
 from sqlalchemy import func, select
@@ -22,6 +26,7 @@ from app.services.jobs import create_job
 
 
 FIELD_RE = re.compile(r"(?:^|[|\n\r])\s*([a-zA-Z_]+)\s*=\s*([^|\n\r]+)")
+ATTACHMENT_EXTENSIONS = (".csv", ".xlsx")
 SUCCESS_WRITEBACK_STATUSES = {
     JobStatus.SUCCEEDED.value,
     JobStatus.ALREADY_PRESENT.value,
@@ -209,8 +214,7 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
         )
 
     await session.commit()
-    parsed, queued = await process_ticket_queue(session)
-    writebacks = await process_completed_ticket_writebacks(session, cfg=cfg)
+    parsed, queued = await process_ticket_queue(session, cfg=cfg)
     return {
         "ok": True,
         "fetched": len(records),
@@ -218,10 +222,10 @@ async def sync_tickets(session: AsyncSession, settings: Settings | None = None) 
         "updated": updated,
         "parsed": parsed,
         "queued": queued,
-        "writebacks": writebacks,
+        "writebacks": 0,
         "message": (
             f"Fetched {len(records)} ServiceNow ticket(s); "
-            f"parsed {parsed}; queued {queued}; writebacks {writebacks}."
+            f"parsed {parsed}; queued {queued}; writeback worker will update ServiceNow separately."
         ),
     }
 
@@ -250,7 +254,13 @@ async def list_ticket_events(session: AsyncSession, ticket_id: str) -> list[Serv
     return list(result.scalars())
 
 
-async def process_ticket_queue(session: AsyncSession, *, limit: int = 100) -> tuple[int, int]:
+async def process_ticket_queue(
+    session: AsyncSession,
+    *,
+    cfg: ServiceNowRuntimeConfig | None = None,
+    settings: Settings | None = None,
+    limit: int = 100,
+) -> tuple[int, int]:
     await ensure_payroll_demo_application(session)
     result = await session.execute(
         select(ServiceNowTicket)
@@ -283,7 +293,7 @@ async def process_ticket_queue(session: AsyncSession, *, limit: int = 100) -> tu
             continue
 
         try:
-            payload = parse_payroll_ticket(ticket.short_description, ticket.description)
+            payloads = await parse_ticket_requests(session, ticket, cfg=cfg, settings=settings)
         except TicketParseError as exc:
             ticket.status = "parse_failed"
             ticket.last_error = str(exc)
@@ -300,64 +310,71 @@ async def process_ticket_queue(session: AsyncSession, *, limit: int = 100) -> tu
             )
             continue
 
-        parsed += 1
-        ticket.parsed_payload = payload
+        parsed += len(payloads)
+        ticket.parsed_payload = {"requests": payloads, "request_count": len(payloads)}
         ticket.last_error = ""
         session.add(
             ServiceNowTicketEvent(
                 ticket_id=ticket.id,
                 event_type="parsed",
-                message="structured payroll request parsed",
-                payload=payload,
+                message=f"{len(payloads)} payroll request(s) parsed",
+                payload={"requests": payloads},
             )
         )
 
-        target_agent_id = await resolve_target_agent_id(session, payload.get("target_bot", ""))
-        job = await create_job(
-            session,
-            JobCreate(
-                app_key=payload["app_key"],
-                action=Action(payload["action"]),
-                user_ref={
-                    "employee_id": payload["employee_id"],
-                    "email": payload.get("email", ""),
-                },
-                entitlement_ref={"role": payload.get("role", "")},
-                payload={"servicenow": payload},
-                recipe_key=payload["recipe_key"],
-                source_type="servicenow",
-                source_ref={
-                    "ticket_id": ticket.id,
-                    "number": ticket.number,
-                    "sys_id": ticket.sys_id,
-                    "table": ticket.table_name,
-                },
-                requested_by=ticket.requestor,
-                approval_ref=ticket.number,
-                priority=10,
-                target_agent_id=target_agent_id,
-            ),
-        )
-        ticket.created_job_ids = [job.id]
+        created_job_ids: list[str] = []
+        for payload in payloads:
+            target_agent_id = await resolve_target_agent_id(session, payload.get("target_bot", ""))
+            source_ref = {
+                "ticket_id": ticket.id,
+                "number": ticket.number,
+                "sys_id": ticket.sys_id,
+                "table": ticket.table_name,
+            }
+            if payload.get("source"):
+                source_ref["request_source"] = payload["source"]
+            job = await create_job(
+                session,
+                JobCreate(
+                    app_key=payload["app_key"],
+                    action=Action(payload["action"]),
+                    user_ref={
+                        "employee_id": payload["employee_id"],
+                        "email": payload.get("email", ""),
+                    },
+                    entitlement_ref={"role": payload.get("role", "")},
+                    payload={"servicenow": payload},
+                    recipe_key=payload["recipe_key"],
+                    source_type="servicenow",
+                    source_ref=source_ref,
+                    requested_by=ticket.requestor,
+                    approval_ref=ticket.number,
+                    priority=10,
+                    target_agent_id=target_agent_id,
+                ),
+            )
+            created_job_ids.append(job.id)
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="job_queued",
+                    message=f"automation job queued for {payload['employee_id']}",
+                    payload={"job_id": job.id, "recipe_key": job.recipe_key, "request": payload},
+                )
+            )
+
+        ticket.created_job_ids = created_job_ids
         ticket.status = "job_queued"
         ticket.writeback_status = "waiting_for_job"
         session.add(
             ServiceNowTicketEvent(
                 ticket_id=ticket.id,
-                event_type="job_queued",
-                message=f"automation job queued for {payload['employee_id']}",
-                payload={"job_id": job.id, "recipe_key": job.recipe_key},
-            )
-        )
-        session.add(
-            ServiceNowTicketEvent(
-                ticket_id=ticket.id,
                 event_type="writeback_pending",
                 message="ServiceNow writeback will run after bot completion",
-                payload={"job_id": job.id},
+                payload={"job_ids": created_job_ids},
             )
         )
-        queued += 1
+        queued += len(created_job_ids)
 
     await session.commit()
     return parsed, queued
@@ -393,12 +410,28 @@ async def process_completed_ticket_writebacks(
         if any(JobStatus(status) not in TERMINAL_JOB_STATUSES for status in statuses):
             continue
 
-        success = statuses.issubset(SUCCESS_WRITEBACK_STATUSES)
-        ticket.status = "closed" if success else "escalated"
-        ticket.writeback_status = "complete" if success else "escalated"
-        ticket.last_error = "" if success else summarize_jobs(jobs)
+        if ticket.writeback_status != "queued":
+            ticket.writeback_status = "queued"
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="writeback_queued",
+                    message="terminal bot result queued for ServiceNow writeback",
+                    payload={"job_ids": job_ids, "statuses": sorted(statuses)},
+                )
+            )
 
+        success = statuses.issubset(SUCCESS_WRITEBACK_STATUSES)
         payload = build_writeback_payload(ticket, jobs, success=success)
+        ticket.writeback_status = "in_progress"
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="writeback_started",
+                message="sending ServiceNow work note and state update",
+                payload={"job_ids": job_ids},
+            )
+        )
         try:
             await _patch_record(cfg, ticket.table_name, ticket.sys_id, payload)
         except UpstreamError as exc:
@@ -415,6 +448,9 @@ async def process_completed_ticket_writebacks(
             )
             continue
 
+        ticket.status = "closed" if success else "escalated"
+        ticket.writeback_status = "complete" if success else "escalated"
+        ticket.last_error = "" if success else summarize_jobs(jobs)
         event_type = "closed" if success else "escalated"
         session.add(
             ServiceNowTicketEvent(
@@ -434,17 +470,42 @@ async def process_completed_ticket_writebacks(
     return writebacks
 
 
+async def run_writeback_queue(
+    session: AsyncSession,
+    *,
+    settings: Settings | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    writebacks = await process_completed_ticket_writebacks(session, settings=settings, limit=limit)
+    return {
+        "ok": True,
+        "fetched": 0,
+        "created": 0,
+        "updated": 0,
+        "parsed": 0,
+        "queued": 0,
+        "writebacks": writebacks,
+        "message": f"Processed {writebacks} ServiceNow writeback(s).",
+    }
+
+
 async def queue_status(session: AsyncSession, settings: Settings | None = None) -> dict[str, Any]:
     settings = settings or get_settings()
     ticket_rows = await session.execute(
         select(ServiceNowTicket.status, func.count(ServiceNowTicket.id)).group_by(ServiceNowTicket.status)
     )
+    writeback_rows = await session.execute(
+        select(ServiceNowTicket.writeback_status, func.count(ServiceNowTicket.id)).group_by(ServiceNowTicket.writeback_status)
+    )
     job_rows = await session.execute(
         select(AutomationJob.status, func.count(AutomationJob.id)).group_by(AutomationJob.status)
     )
+    service_now_queue = {status: count for status, count in ticket_rows.all()}
     return {
         "poll_interval_seconds": settings.service_now_worker_poll_seconds,
-        "service_now_queue": {status: count for status, count in ticket_rows.all()},
+        "service_now_intake_queue": service_now_queue,
+        "service_now_queue": service_now_queue,
+        "service_now_writeback_queue": {status: count for status, count in writeback_rows.all()},
         "bot_job_queue": {status: count for status, count in job_rows.all()},
     }
 
@@ -459,12 +520,17 @@ def parse_payroll_ticket(short_description: str, description: str = "") -> dict[
     if not fields:
         raise TicketParseError("ticket does not contain structured IAM POC fields")
 
-    app_key = fields.get("app") or fields.get("app_key") or fields.get("application")
-    employee_id = fields.get("employee") or fields.get("employee_id") or fields.get("user")
-    action_value = (fields.get("action") or "").lower()
-    role = fields.get("role") or fields.get("entitlement") or ""
-    email = fields.get("email") or ""
-    target_bot = fields.get("target_bot") or fields.get("bot") or ""
+    return normalize_payroll_request(fields)
+
+
+def normalize_payroll_request(fields: dict[str, Any]) -> dict[str, str]:
+    normalized = {normalize_header(str(key)): str(value or "").strip() for key, value in fields.items()}
+    app_key = normalized.get("app") or normalized.get("app_key") or normalized.get("application")
+    employee_id = normalized.get("employee") or normalized.get("employee_id") or normalized.get("user")
+    action_value = (normalized.get("action") or "").lower()
+    role = normalized.get("role") or normalized.get("entitlement") or ""
+    email = normalized.get("email") or ""
+    target_bot = normalized.get("target_bot") or normalized.get("bot") or ""
 
     missing = [
         label
@@ -496,6 +562,200 @@ def parse_payroll_ticket(short_description: str, description: str = "") -> dict[
         "recipe_key": recipe_key,
         "target_bot": target_bot,
     }
+
+
+async def parse_ticket_requests(
+    session: AsyncSession,
+    ticket: ServiceNowTicket,
+    *,
+    cfg: ServiceNowRuntimeConfig | None = None,
+    settings: Settings | None = None,
+) -> list[dict[str, str]]:
+    attachment_payloads: list[dict[str, str]] = []
+    if cfg is not None or settings is not None:
+        try:
+            attachment_payloads = await parse_attachment_requests(session, ticket, cfg=cfg, settings=settings)
+        except UpstreamError as exc:
+            session.add(
+                ServiceNowTicketEvent(
+                    ticket_id=ticket.id,
+                    event_type="attachment_fetch_failed",
+                    message=str(exc),
+                    payload={"sys_id": ticket.sys_id},
+                )
+            )
+    if attachment_payloads:
+        return attachment_payloads
+    return [{**parse_payroll_ticket(ticket.short_description, ticket.description), "source": "ticket_text"}]
+
+
+async def parse_attachment_requests(
+    session: AsyncSession,
+    ticket: ServiceNowTicket,
+    *,
+    cfg: ServiceNowRuntimeConfig | None = None,
+    settings: Settings | None = None,
+) -> list[dict[str, str]]:
+    if not ticket.sys_id:
+        return []
+    cfg = cfg or get_runtime_config(settings)
+    attachments = await _fetch_attachments(cfg, ticket.table_name, ticket.sys_id)
+    supported = [
+        attachment
+        for attachment in attachments
+        if str(attachment.get("file_name", "")).lower().endswith(ATTACHMENT_EXTENSIONS)
+    ]
+    if attachments:
+        raw = dict(ticket.raw or {})
+        raw["attachments"] = attachments
+        ticket.raw = raw
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="attachments_discovered",
+                message=f"{len(attachments)} ServiceNow attachment(s) found",
+                payload={"attachments": attachments},
+            )
+        )
+    if not supported:
+        return []
+
+    payloads: list[dict[str, str]] = []
+    failures: list[dict[str, str]] = []
+    for attachment in supported:
+        file_name = str(attachment.get("file_name", "request"))
+        sys_id = str(attachment.get("sys_id", ""))
+        try:
+            content = await _download_attachment(cfg, sys_id)
+            rows = parse_payroll_request_attachment(file_name, content)
+            for row_number, row in rows:
+                payload = normalize_payroll_request(row)
+                payload["source"] = "attachment"
+                payload["attachment_sys_id"] = sys_id
+                payload["attachment_file_name"] = file_name
+                payload["attachment_row"] = str(row_number)
+                payloads.append(payload)
+        except (TicketParseError, UpstreamError, zipfile.BadZipFile, ET.ParseError, UnicodeDecodeError) as exc:
+            failures.append({"file_name": file_name, "sys_id": sys_id, "error": str(exc)})
+
+    if payloads:
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="attachment_parsed",
+                message=f"{len(payloads)} payroll request(s) parsed from attachment",
+                payload={"requests": payloads, "failures": failures},
+            )
+        )
+        return payloads
+
+    if failures:
+        session.add(
+            ServiceNowTicketEvent(
+                ticket_id=ticket.id,
+                event_type="attachment_parse_failed",
+                message="no usable payroll request rows found in attachments",
+                payload={"failures": failures},
+            )
+        )
+    return []
+
+
+def parse_payroll_request_attachment(file_name: str, content: bytes) -> list[tuple[int, dict[str, str]]]:
+    lower_name = file_name.lower()
+    if lower_name.endswith(".csv"):
+        return parse_payroll_request_csv(content)
+    if lower_name.endswith(".xlsx"):
+        return parse_payroll_request_xlsx(content)
+    raise TicketParseError(f"unsupported attachment type for {file_name}")
+
+
+def parse_payroll_request_csv(content: bytes) -> list[tuple[int, dict[str, str]]]:
+    text = content.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise TicketParseError("payroll request attachment has no header row")
+    rows: list[tuple[int, dict[str, str]]] = []
+    for index, row in enumerate(reader, start=2):
+        if not row or not any(str(value or "").strip() for value in row.values()):
+            continue
+        rows.append((index, {normalize_header(str(key)): str(value or "").strip() for key, value in row.items() if key}))
+    if not rows:
+        raise TicketParseError("payroll request attachment has no data rows")
+    return rows
+
+
+def parse_payroll_request_xlsx(content: bytes) -> list[tuple[int, dict[str, str]]]:
+    with zipfile.ZipFile(io.BytesIO(content)) as workbook:
+        shared_strings = read_xlsx_shared_strings(workbook)
+        sheet_name = "xl/worksheets/sheet1.xml"
+        if sheet_name not in workbook.namelist():
+            raise TicketParseError("payroll request workbook does not contain sheet1")
+        sheet = ET.fromstring(workbook.read(sheet_name))
+    namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    matrix: list[tuple[int, list[str]]] = []
+    for row in sheet.findall(".//x:sheetData/x:row", namespace):
+        row_number = int(row.attrib.get("r", len(matrix) + 1))
+        values: dict[int, str] = {}
+        for cell in row.findall("x:c", namespace):
+            cell_ref = cell.attrib.get("r", "")
+            col_index = xlsx_column_index(cell_ref)
+            values[col_index] = read_xlsx_cell(cell, shared_strings, namespace)
+        if values:
+            max_col = max(values)
+            matrix.append((row_number, [values.get(index, "") for index in range(max_col + 1)]))
+    if not matrix:
+        raise TicketParseError("payroll request workbook has no rows")
+
+    headers = [normalize_header(value) for value in matrix[0][1]]
+    rows: list[tuple[int, dict[str, str]]] = []
+    for row_number, values in matrix[1:]:
+        if not any(value.strip() for value in values):
+            continue
+        row = {
+            headers[index]: values[index].strip()
+            for index in range(min(len(headers), len(values)))
+            if headers[index]
+        }
+        rows.append((row_number, row))
+    if not rows:
+        raise TicketParseError("payroll request workbook has no data rows")
+    return rows
+
+
+def read_xlsx_shared_strings(workbook: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in workbook.namelist():
+        return []
+    namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    root = ET.fromstring(workbook.read("xl/sharedStrings.xml"))
+    strings: list[str] = []
+    for item in root.findall("x:si", namespace):
+        strings.append("".join(text.text or "" for text in item.findall(".//x:t", namespace)))
+    return strings
+
+
+def read_xlsx_cell(cell: ET.Element, shared_strings: list[str], namespace: dict[str, str]) -> str:
+    if cell.attrib.get("t") == "inlineStr":
+        return "".join(text.text or "" for text in cell.findall(".//x:t", namespace))
+    value = cell.find("x:v", namespace)
+    if value is None or value.text is None:
+        return ""
+    if cell.attrib.get("t") == "s":
+        index = int(value.text)
+        return shared_strings[index] if index < len(shared_strings) else ""
+    return value.text
+
+
+def xlsx_column_index(cell_ref: str) -> int:
+    letters = "".join(ch for ch in cell_ref if ch.isalpha())
+    index = 0
+    for letter in letters:
+        index = index * 26 + (ord(letter.upper()) - ord("A") + 1)
+    return max(index - 1, 0)
+
+
+def normalize_header(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
 
 
 def recipe_key_for_request(action: Action, role: str) -> str:
@@ -607,6 +867,51 @@ async def _patch_record(cfg: ServiceNowRuntimeConfig, table: str, sys_id: str, p
         except ValueError as exc:
             raise UpstreamError("ServiceNow writeback returned a response that was not valid JSON.") from exc
     return body
+
+
+async def _fetch_attachments(cfg: ServiceNowRuntimeConfig, table: str, sys_id: str) -> list[dict[str, Any]]:
+    url = f"{cfg.instance_url}/api/now/attachment"
+    params = {
+        "table_name": table,
+        "table_sys_id": sys_id,
+        "sysparm_limit": "10",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            response = await client.get(url, params=params, auth=(cfg.username, cfg.password))
+            response.raise_for_status()
+            body = response.json()
+        except httpx.TimeoutException as exc:
+            raise UpstreamError("ServiceNow attachment lookup timed out.") from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            reason = exc.response.reason_phrase
+            raise UpstreamError(f"ServiceNow attachment lookup returned HTTP {status} {reason}.") from exc
+        except httpx.RequestError as exc:
+            raise UpstreamError(f"ServiceNow attachment lookup failed: {exc.__class__.__name__}.") from exc
+        except ValueError as exc:
+            raise UpstreamError("ServiceNow attachment lookup returned a response that was not valid JSON.") from exc
+    result = body.get("result", [])
+    if not isinstance(result, list):
+        raise ConflictError("ServiceNow attachment API returned an unexpected response")
+    return [row for row in result if isinstance(row, dict)]
+
+
+async def _download_attachment(cfg: ServiceNowRuntimeConfig, attachment_sys_id: str) -> bytes:
+    url = f"{cfg.instance_url}/api/now/attachment/{attachment_sys_id}/file"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            response = await client.get(url, auth=(cfg.username, cfg.password))
+            response.raise_for_status()
+        except httpx.TimeoutException as exc:
+            raise UpstreamError("ServiceNow attachment download timed out.") from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            reason = exc.response.reason_phrase
+            raise UpstreamError(f"ServiceNow attachment download returned HTTP {status} {reason}.") from exc
+        except httpx.RequestError as exc:
+            raise UpstreamError(f"ServiceNow attachment download failed: {exc.__class__.__name__}.") from exc
+    return bytes(response.content)
 
 
 def _field(record: dict[str, Any], name: str) -> str:

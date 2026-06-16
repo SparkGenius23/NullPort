@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import io
 import os
 from uuid import uuid4
+from xml.sax.saxutils import escape
+import zipfile
 
 import anyio
 import respx
@@ -25,6 +28,10 @@ def test_servicenow_sync_records_ticket_snapshot():
     anyio.run(_servicenow_sync_records_ticket_snapshot)
 
 
+def test_servicenow_sync_uses_payroll_request_attachment():
+    anyio.run(_servicenow_sync_uses_payroll_request_attachment)
+
+
 def test_payroll_ticket_parser_extracts_structured_fields():
     payload = servicenow.parse_payroll_ticket(
         "IAM POC | app=payroll_management | employee=E1007 | email=e1007@example.com | action=grant | role=Payroll Viewer"
@@ -46,6 +53,22 @@ def test_payroll_admin_parser_selects_elevated_recipe():
         "IAM POC | app=payroll_management | employee=E1019 | action=grant | role=Payroll Admin"
     )
 
+    assert payload["recipe_key"] == "elevated_grant_payroll_admin_confirm"
+
+
+def test_payroll_request_xlsx_parser_extracts_rows():
+    content = build_xlsx(
+        [
+            ["app", "employee", "email", "action", "role", "target_bot"],
+            ["payroll_management", "E1019", "e1019@example.com", "grant", "Payroll Admin", "payroll-bot-01"],
+        ]
+    )
+
+    rows = servicenow.parse_payroll_request_attachment("payroll-request.xlsx", content)
+    payload = servicenow.normalize_payroll_request(rows[0][1])
+
+    assert rows[0][0] == 2
+    assert payload["employee_id"] == "E1019"
     assert payload["recipe_key"] == "elevated_grant_payroll_admin_confirm"
 
 
@@ -118,6 +141,7 @@ async def _servicenow_sync_records_ticket_snapshot():
                     ]
                 }
             )
+            router.get("https://dev.example.service-now.com/api/now/attachment").respond(json={"result": []})
 
             async with session_factory() as session:
                 await session.execute(text(f'SET search_path TO "{schema}"'))
@@ -135,7 +159,7 @@ async def _servicenow_sync_records_ticket_snapshot():
         assert tickets[0].sys_id == "abc123"
         assert tickets[0].state == "New"
         assert tickets[0].assignment_group == "IAM Ops"
-        assert tickets[0].parsed_payload["employee_id"] == "E1007"
+        assert tickets[0].parsed_payload["requests"][0]["employee_id"] == "E1007"
         assert tickets[0].created_job_ids == [jobs[0].id]
         assert len(jobs) == 1
         assert jobs[0].recipe_key == "standard_grant_role"
@@ -147,6 +171,83 @@ async def _servicenow_sync_records_ticket_snapshot():
             "writeback_pending",
             "synced",
         ]
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
+
+
+async def _servicenow_sync_uses_payroll_request_attachment():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://unused:unused@localhost/unused",
+        servicenow_instance_url="https://dev.example.service-now.com",
+        servicenow_username="admin",
+        servicenow_password="secret",
+        servicenow_table="incident",
+        servicenow_assignment_query="short_descriptionLIKEIAM POC",
+    )
+    request_file = build_xlsx(
+        [
+            ["app", "employee", "email", "action", "role", "target_bot"],
+            ["payroll_management", "E1007", "e1007@example.com", "remove", "Payroll Viewer", "payroll-bot-01"],
+        ]
+    )
+
+    try:
+        with respx.mock(assert_all_called=True) as router:
+            router.get("https://dev.example.service-now.com/api/now/table/incident").respond(
+                json={
+                    "result": [
+                        {
+                            "number": "INC0010010",
+                            "sys_id": {"display_value": "att123", "value": "att123"},
+                            "short_description": "IAM POC payroll request attached",
+                            "description": "See attached payroll request spreadsheet.",
+                            "state": {"display_value": "New", "value": "1"},
+                            "assignment_group": {"display_value": "IAM Ops", "value": "grp1"},
+                            "opened_by": {"display_value": "Bhavesh", "value": "user1"},
+                        }
+                    ]
+                }
+            )
+            router.get("https://dev.example.service-now.com/api/now/attachment").respond(
+                json={
+                    "result": [
+                        {
+                            "sys_id": "file123",
+                            "file_name": "payroll-request.xlsx",
+                            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "size_bytes": str(len(request_file)),
+                        }
+                    ]
+                }
+            )
+            router.get("https://dev.example.service-now.com/api/now/attachment/file123/file").respond(
+                content=request_file,
+                headers={"content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+            )
+
+            async with session_factory() as session:
+                await session.execute(text(f'SET search_path TO "{schema}"'))
+                result = await servicenow.sync_tickets(session, settings)
+                tickets = await servicenow.list_tickets(session)
+                events = await servicenow.list_ticket_events(session, tickets[0].id)
+                jobs = list((await session.execute(select(AutomationJob))).scalars())
+
+        assert result["queued"] == 1
+        assert tickets[0].parsed_payload["requests"][0]["source"] == "attachment"
+        assert tickets[0].raw["attachments"][0]["file_name"] == "payroll-request.xlsx"
+        assert jobs[0].recipe_key == "standard_remove_role"
+        assert jobs[0].source_ref["request_source"] == "attachment"
+        assert "attachment_parsed" in [event.event_type for event in events]
     finally:
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
@@ -222,6 +323,72 @@ async def _successful_job_writeback_closes_ticket():
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         await engine.dispose()
+
+
+def build_xlsx(rows: list[list[str]]) -> bytes:
+    sheet_rows: list[str] = []
+    for row_index, row in enumerate(rows, start=1):
+        cells: list[str] = []
+        for col_index, value in enumerate(row, start=1):
+            cell_ref = f"{xlsx_col(col_index)}{row_index}"
+            cells.append(f'<c r="{cell_ref}" t="inlineStr"><is><t>{escape(value)}</t></is></c>')
+        sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+        "</worksheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Requests" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    )
+    package_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as workbook:
+        workbook.writestr("[Content_Types].xml", content_types_xml)
+        workbook.writestr("_rels/.rels", package_rels_xml)
+        workbook.writestr("xl/workbook.xml", workbook_xml)
+        workbook.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        workbook.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    return buffer.getvalue()
+
+
+def xlsx_col(index: int) -> str:
+    result = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        result = chr(ord("A") + remainder) + result
+    return result
 
 
 async def _malformed_ticket_records_parse_failed_event():
