@@ -24,11 +24,10 @@ async def run_loop(*, once: bool = False, poll_seconds: int | None = None) -> No
         try:
             result = await run_once()
             LOGGER.info(
-                "ServiceNow poll complete fetched=%s parsed=%s queued=%s writebacks=%s",
+                "ServiceNow intake poll complete fetched=%s parsed=%s queued=%s",
                 result["fetched"],
                 result["parsed"],
                 result["queued"],
-                result["writebacks"],
             )
         except Exception:
             LOGGER.exception("ServiceNow worker poll failed")
@@ -39,8 +38,8 @@ async def run_loop(*, once: bool = False, poll_seconds: int | None = None) -> No
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Poll ServiceNow and process the demo intake queue.")
-    parser.add_argument("--once", action="store_true", help="Run one poll/process/writeback cycle and exit.")
+    parser = argparse.ArgumentParser(description="Poll ServiceNow and process the intake queue.")
+    parser.add_argument("--once", action="store_true", help="Run one intake poll/process cycle and exit.")
     parser.add_argument("--poll-seconds", type=int, default=None, help="Override AAP_SERVICE_NOW_WORKER_POLL_SECONDS.")
     args = parser.parse_args()
 
