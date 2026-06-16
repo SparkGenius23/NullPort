@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.domain.enums import Action, AgentStatus, EventType, JobStatus, RuntimeType
+
+
+class ApplicationCreate(BaseModel):
+    app_key: str = Field(min_length=2, max_length=120)
+    display_name: str = Field(min_length=2, max_length=240)
+    runtime_type: RuntimeType
+    required_capability: str = Field(min_length=2, max_length=120)
+    allowed_actions: list[Action] = Field(default_factory=lambda: [Action.GRANT, Action.REMOVE])
+    active_recipe: str = Field(default="default")
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+
+
+class ApplicationRead(ApplicationCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentRegister(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    hostname: str = Field(min_length=1, max_length=240)
+    os: str = Field(min_length=1, max_length=80)
+    version: str = Field(default="0.1.0", max_length=80)
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class AgentHeartbeat(BaseModel):
+    status: AgentStatus = AgentStatus.ONLINE
+    capabilities: list[str] | None = None
+    current_job_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    hostname: str
+    os: str
+    version: str
+    capabilities: list[str]
+    status: AgentStatus
+    last_seen_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentRegisterResponse(BaseModel):
+    agent: AgentRead
+    token: str
+
+
+class JobCreate(BaseModel):
+    application_id: str | None = None
+    app_key: str | None = None
+    action: Action
+    user_ref: dict[str, Any]
+    entitlement_ref: dict[str, Any]
+    payload: dict[str, Any] = Field(default_factory=dict)
+    source_type: str = Field(default="manual", max_length=80)
+    source_ref: dict[str, Any] = Field(default_factory=dict)
+    requested_by: str = Field(default="", max_length=240)
+    approval_ref: str = Field(default="", max_length=240)
+    priority: int = 0
+    max_attempts: int = Field(default=3, ge=1, le=20)
+
+
+class JobRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    application_id: str
+    action: Action
+    user_ref: dict[str, Any]
+    entitlement_ref: dict[str, Any]
+    payload: dict[str, Any]
+    source_type: str
+    source_ref: dict[str, Any]
+    requested_by: str
+    approval_ref: str
+    status: JobStatus
+    priority: int
+    attempts: int
+    max_attempts: int
+    claimed_by_agent_id: str | None
+    claimed_until: datetime | None
+    available_at: datetime
+    last_error: str
+    result_summary: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
+
+
+class AgentClaimRequest(BaseModel):
+    limit: int = Field(default=1, ge=1, le=10)
+    lease_seconds: int | None = Field(default=None, ge=30, le=7200)
+
+
+class AgentClaimResponse(BaseModel):
+    jobs: list[JobRead]
+
+
+class JobEventCreate(BaseModel):
+    event_type: EventType
+    message: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class JobEventRead(JobEventCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_id: str
+    agent_id: str | None
+    created_at: datetime
+
+
+class JobCompleteRequest(BaseModel):
+    status: JobStatus = JobStatus.SUCCEEDED
+    message: str = ""
+    before_state: dict[str, Any] = Field(default_factory=dict)
+    after_state: dict[str, Any] = Field(default_factory=dict)
+    raw: dict[str, Any] = Field(default_factory=dict)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class JobFailRequest(BaseModel):
+    status: JobStatus = JobStatus.TECHNICAL_ERROR
+    message: str
+    retry_after_seconds: int = Field(default=60, ge=0, le=86_400)
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvidenceArtifactRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_id: str
+    agent_id: str | None
+    file_name: str
+    content_type: str
+    storage_path: str
+    sha256: str
+    size_bytes: int
+    label: str
+    created_at: datetime
+
+
+class AutomationResultRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_id: str
+    final_status: JobStatus
+    message: str
+    before_state: dict[str, Any]
+    after_state: dict[str, Any]
+    raw: dict[str, Any]
+    evidence_ids: list[str]
+    created_at: datetime
+
