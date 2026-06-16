@@ -28,12 +28,58 @@ function Invoke-Checked {
     }
 }
 
+function Write-LogTail {
+    param(
+        [string]$Path,
+        [string]$Label
+    )
+
+    if (Test-Path $Path) {
+        Write-Host "----- $Label -----"
+        Get-Content -Path $Path -Tail 80 | Out-Host
+        Write-Host "----- end $Label -----"
+    }
+}
+
+function Wait-HttpHealthy {
+    param(
+        [string]$Uri,
+        [int]$TimeoutSeconds,
+        [System.Diagnostics.Process]$Process,
+        [string]$ProcessName,
+        [string]$StdoutLog,
+        [string]$StderrLog
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            return Invoke-RestMethod -Uri $Uri -TimeoutSec 2
+        }
+        catch {
+            if ($null -ne $Process -and $Process.HasExited) {
+                Write-LogTail -Path $StdoutLog -Label "$ProcessName stdout"
+                Write-LogTail -Path $StderrLog -Label "$ProcessName stderr"
+                throw "$ProcessName exited before becoming healthy. Exit code: $($Process.ExitCode)"
+            }
+
+            Start-Sleep -Seconds 1
+        }
+    } while ((Get-Date) -lt $deadline)
+
+    Write-LogTail -Path $StdoutLog -Label "$ProcessName stdout"
+    Write-LogTail -Path $StderrLog -Label "$ProcessName stderr"
+    throw "Timed out waiting for $ProcessName at $Uri after $TimeoutSeconds seconds."
+}
+
 $desktopRoot = Join-SharePath "access-automation-platform\samples\windows-desktop"
 $adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
 $sidecarProject = Join-Path $desktopRoot "LegacyAccessSidecar\LegacyAccessSidecar.csproj"
 $agentRoot = Join-SharePath "access-automation-platform\agents\windows\AccessAutomation.Agent"
 $agentProject = Join-Path $agentRoot "AccessAutomation.Agent.csproj"
 $evidenceDir = Join-SharePath "evidence"
+$sidecarStdoutLog = Join-Path $evidenceDir "sidecar.stdout.log"
+$sidecarStderrLog = Join-Path $evidenceDir "sidecar.stderr.log"
 $adminBuildDir = Join-Path $desktopRoot "LegacyAccessAdmin\bin\Debug\net8.0-windows"
 $localRunRoot = Join-Path $env:TEMP "access-automation-mvp"
 $localAdminDir = Join-Path $localRunRoot "LegacyAccessAdmin"
@@ -72,6 +118,7 @@ else {
 }
 
 $sidecarHealthy = $false
+$sidecarProcess = $null
 try {
     Invoke-RestMethod -Uri "http://localhost:5055/health" -TimeoutSec 2 | Out-Null
     $sidecarHealthy = $true
@@ -82,6 +129,7 @@ catch {
 
 if (-not $sidecarHealthy) {
     Write-Host "Starting FlaUI sidecar..."
+    Remove-Item -Path $sidecarStdoutLog, $sidecarStderrLog -ErrorAction SilentlyContinue
     $sidecarArgs = @(
         "run",
         "--project",
@@ -92,15 +140,27 @@ if (-not $sidecarHealthy) {
         "--evidence-dir",
         $evidenceDir
     )
-    Start-Process -FilePath "dotnet" -ArgumentList $sidecarArgs -WorkingDirectory $desktopRoot
-    Start-Sleep -Seconds 5
+    $sidecarProcess = Start-Process `
+        -FilePath "dotnet" `
+        -ArgumentList $sidecarArgs `
+        -WorkingDirectory $desktopRoot `
+        -RedirectStandardOutput $sidecarStdoutLog `
+        -RedirectStandardError $sidecarStderrLog `
+        -PassThru
 }
 else {
     Write-Host "FlaUI sidecar is already healthy."
 }
 
 Write-Host "Checking sidecar health..."
-Invoke-RestMethod -Uri "http://localhost:5055/health" -TimeoutSec 10 | Format-List
+Wait-HttpHealthy `
+    -Uri "http://localhost:5055/health" `
+    -TimeoutSeconds 60 `
+    -Process $sidecarProcess `
+    -ProcessName "FlaUI sidecar" `
+    -StdoutLog $sidecarStdoutLog `
+    -StderrLog $sidecarStderrLog |
+    Format-List
 
 Write-Host "Checking backend health..."
 Invoke-RestMethod -Uri "$BackendUrl/health" -TimeoutSec 10 | Format-List
