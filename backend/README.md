@@ -46,6 +46,60 @@ uvicorn app.main:app --reload
 SQLite is useful for quick local API work. PostgreSQL remains the production and
 compose default.
 
+Run tests against this repo's own Docker Compose Postgres:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+docker compose up -d postgres
+cd backend
+. .venv/bin/activate
+pytest
+```
+
+The default test URL is:
+
+```text
+postgresql+asyncpg://access:access@127.0.0.1:5432/access_automation
+```
+
+Override only when needed:
+
+```bash
+export AAP_TEST_DATABASE_URL='postgresql+asyncpg://access:access@127.0.0.1:5432/access_automation'
+```
+
+## ServiceNow Environment
+
+The backend accepts the existing root `.env` used by `scripts/servicenow_cli.py`:
+
+```dotenv
+SN_INSTANCE=devXXXXX.service-now.com
+SN_USER=admin
+SN_PASS=<password>
+```
+
+It also accepts backend-prefixed names:
+
+```dotenv
+AAP_SERVICENOW_INSTANCE_URL=https://devXXXXX.service-now.com
+AAP_SERVICENOW_USERNAME=admin
+AAP_SERVICENOW_PASSWORD=<password>
+```
+
+Default table/query match the existing CLI smoke-test flow:
+
+```text
+table: incident
+query: short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on
+```
+
+Override them when switching to request items:
+
+```bash
+export AAP_SERVICENOW_TABLE=sc_req_item
+export AAP_SERVICENOW_ASSIGNMENT_QUERY='active=true^ORDERBYDESCsys_created_on'
+```
+
 ## API Flow
 
 1. Create an application:
@@ -99,4 +153,3 @@ curl -X POST http://localhost:8000/api/v1/agent/jobs/claim \
   -H 'Content-Type: application/json' \
   -d '{"limit": 1}'
 ```
-

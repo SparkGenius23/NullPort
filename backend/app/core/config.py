@@ -18,9 +18,14 @@ class Settings(BaseSettings):
     default_job_lease_seconds: int = 300
     auto_create_db: bool = False
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    servicenow_instance_url: str = ""
+    servicenow_username: str = ""
+    servicenow_password: str = ""
+    servicenow_table: str = "incident"
+    servicenow_assignment_query: str = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
+    servicenow_limit: int = 25
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
-

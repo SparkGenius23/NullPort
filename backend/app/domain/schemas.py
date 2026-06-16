@@ -172,3 +172,56 @@ class AutomationResultRead(BaseModel):
     evidence_ids: list[str]
     created_at: datetime
 
+
+class ServiceNowConnectionRead(BaseModel):
+    configured: bool
+    instance_url: str
+    table: str
+    assignment_query: str
+    limit: int
+    username_configured: bool
+
+
+class ServiceNowTestResult(BaseModel):
+    ok: bool
+    message: str
+    records_seen: int = 0
+
+
+class ServiceNowSyncResult(BaseModel):
+    ok: bool
+    fetched: int
+    created: int
+    updated: int
+    message: str
+
+
+class ServiceNowTicketRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    number: str
+    sys_id: str
+    table_name: str
+    requestor: str
+    short_description: str
+    state: str
+    assignment_group: str
+    status: str
+    created_job_ids: list[str]
+    raw: dict[str, Any]
+    last_error: str
+    last_seen_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ServiceNowTicketEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ticket_id: str
+    event_type: str
+    message: str
+    payload: dict[str, Any]
+    created_at: datetime

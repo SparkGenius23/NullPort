@@ -124,3 +124,40 @@ class AutomationResult(Base):
 
     job: Mapped[AutomationJob] = relationship(back_populates="result")
 
+
+class ServiceNowTicket(Base):
+    __tablename__ = "servicenow_tickets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    number: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    sys_id: Mapped[str] = mapped_column(String(80), index=True)
+    table_name: Mapped[str] = mapped_column(String(120), default="incident")
+    requestor: Mapped[str] = mapped_column(String(240), default="")
+    short_description: Mapped[str] = mapped_column(Text, default="")
+    state: Mapped[str] = mapped_column(String(120), default="")
+    assignment_group: Mapped[str] = mapped_column(String(240), default="")
+    status: Mapped[str] = mapped_column(String(80), default="discovered", index=True)
+    created_job_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    last_seen_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    events: Mapped[list["ServiceNowTicketEvent"]] = relationship(
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+    )
+
+
+class ServiceNowTicketEvent(Base):
+    __tablename__ = "servicenow_ticket_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("servicenow_tickets.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(80), index=True)
+    message: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    ticket: Mapped[ServiceNowTicket] = relationship(back_populates="events")

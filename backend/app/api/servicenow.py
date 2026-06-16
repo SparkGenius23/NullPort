@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Query
+
+from app.api.deps import SessionDep
+from app.domain.schemas import (
+    ServiceNowConnectionRead,
+    ServiceNowSyncResult,
+    ServiceNowTestResult,
+    ServiceNowTicketEventRead,
+    ServiceNowTicketRead,
+)
+from app.services import servicenow as service
+
+router = APIRouter(prefix="/servicenow", tags=["servicenow"])
+
+
+@router.get("/connection", response_model=ServiceNowConnectionRead)
+async def get_connection():
+    return service.connection_summary()
+
+
+@router.post("/connection/test", response_model=ServiceNowTestResult)
+async def test_connection():
+    return await service.test_connection()
+
+
+@router.post("/sync", response_model=ServiceNowSyncResult)
+async def sync_tickets(session: SessionDep):
+    return await service.sync_tickets(session)
+
+
+@router.get("/tickets", response_model=list[ServiceNowTicketRead])
+async def list_tickets(session: SessionDep, limit: int = Query(default=100, ge=1, le=500)):
+    return await service.list_tickets(session, limit=limit)
+
+
+@router.get("/tickets/{ticket_id}/events", response_model=list[ServiceNowTicketEventRead])
+async def list_ticket_events(ticket_id: str, session: SessionDep):
+    return await service.list_ticket_events(session, ticket_id)
+
