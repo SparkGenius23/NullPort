@@ -16,7 +16,7 @@ Windows Agent -> LegacyAccessSidecar /operation -> Legacy Access Admin desktop a
 $env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
 $env:AAP_AGENT_TOKEN = "<token returned by /agents/register>"
 $env:AAP_AGENT_NAME = "win-vm-01"
-$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"
 ```
 
 ## Run Once
@@ -34,4 +34,3 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj
 The agent currently handles one job at a time. That is deliberate for desktop
 automation because Windows UI sessions are shared and easy to destabilize with
 parallel automation.
-

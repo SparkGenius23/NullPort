@@ -132,7 +132,7 @@ else {
 $sidecarHealthy = $false
 $sidecarProcess = $null
 try {
-    Invoke-RestMethod -Uri "http://localhost:5055/health" -TimeoutSec 2 | Out-Null
+    Invoke-RestMethod -Uri "http://127.0.0.1:5055/health" -TimeoutSec 2 | Out-Null
     $sidecarHealthy = $true
 }
 catch {
@@ -162,7 +162,7 @@ else {
 
 Write-Host "Checking sidecar health..."
 Wait-HttpHealthy `
-    -Uri "http://localhost:5055/health" `
+    -Uri "http://127.0.0.1:5055/health" `
     -TimeoutSeconds 60 `
     -Process $sidecarProcess `
     -ProcessName "FlaUI sidecar" `
@@ -176,7 +176,7 @@ Invoke-RestMethod -Uri "$BackendUrl/health" -TimeoutSec 10 | Format-List
 $env:AAP_BACKEND_URL = $BackendUrl
 $env:AAP_AGENT_TOKEN = $AgentToken
 $env:AAP_AGENT_NAME = "win11-qemu-desktop-01"
-$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"
 $env:AAP_CLAIM_LIMIT = "1"
 $env:AAP_POLL_SECONDS = "5"
 

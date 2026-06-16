@@ -184,7 +184,7 @@ dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>
   <pre><code>$env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
 $env:AAP_AGENT_TOKEN = "&lt;token-returned-by-register&gt;"
 $env:AAP_AGENT_NAME = "win-vm-01"
-$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"</code></pre>
+$env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"</code></pre>
   <pre><code>dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj -- --once
 dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</code></pre>
 

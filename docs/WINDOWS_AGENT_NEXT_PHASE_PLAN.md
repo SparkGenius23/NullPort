@@ -101,7 +101,7 @@ Manual/API job queued for MVP
 Windows agent claims job by capability: desktop_fla_ui
         |
         v
-Agent calls local sidecar: http://localhost:5055/operation
+Agent calls local sidecar: http://127.0.0.1:5055/operation
         |
         v
 FlaUI controls Legacy Access Admin
@@ -221,7 +221,7 @@ In Windows PowerShell:
 $env:AAP_BACKEND_URL = "http://192.168.122.1:8001/api/v1"
 $env:AAP_AGENT_TOKEN = "<token-returned-by-register>"
 $env:AAP_AGENT_NAME = "win-vm-01"
-$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"
 
 cd Z:\access-automation-platform\agents\windows
 dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj -- --once

@@ -227,7 +227,7 @@ Set environment variables in PowerShell:
 $env:AAP_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
 $env:AAP_AGENT_TOKEN = "<token-returned-by-register>"
 $env:AAP_AGENT_NAME = "win-vm-01"
-$env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
+$env:AAP_DESKTOP_SIDECAR_URL = "http://127.0.0.1:5055"
 ```
 
 Run once:
