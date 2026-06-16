@@ -99,3 +99,16 @@ Reason:
 - Preserves the long-term server-as-system-of-record model.
 - Allows later replacement of local storage with object storage without changing
   the agent upload contract.
+
+## 7. External HTTP Test Stubbing
+
+Decision: use `httpx` for outbound integrations and `respx` for deterministic
+HTTP stubbing in tests.
+
+Reason:
+
+- `respx` fits async `httpx` clients cleanly.
+- It keeps ServiceNow adapter tests deterministic without storing cassettes too
+  early.
+- VCR-style recorded fixtures can be added later when testing against a real
+  ServiceNow PDI becomes useful.
