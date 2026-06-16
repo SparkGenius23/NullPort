@@ -81,9 +81,15 @@ $evidenceDir = Join-SharePath "evidence"
 $sidecarStdoutLog = Join-Path $evidenceDir "sidecar.stdout.log"
 $sidecarStderrLog = Join-Path $evidenceDir "sidecar.stderr.log"
 $adminBuildDir = Join-Path $desktopRoot "LegacyAccessAdmin\bin\Debug\net8.0-windows"
+$sidecarBuildDir = Join-Path $desktopRoot "LegacyAccessSidecar\bin\Debug\net8.0-windows"
+$agentBuildDir = Join-Path $agentRoot "bin\Debug\net8.0"
 $localRunRoot = Join-Path $env:TEMP "access-automation-mvp"
 $localAdminDir = Join-Path $localRunRoot "LegacyAccessAdmin"
+$localSidecarDir = Join-Path $localRunRoot "LegacyAccessSidecar"
+$localAgentDir = Join-Path $localRunRoot "AccessAutomation.Agent"
 $adminExe = Join-Path $localAdminDir "LegacyAccessAdmin.exe"
+$sidecarExe = Join-Path $localSidecarDir "LegacyAccessSidecar.exe"
+$agentExe = Join-Path $localAgentDir "AccessAutomation.Agent.exe"
 
 Write-Host "Share root: $ShareRoot"
 Write-Host "Backend URL: $BackendUrl"
@@ -104,8 +110,14 @@ Write-Host "Building Windows agent..."
 Invoke-Checked "dotnet" @("build", $agentProject)
 
 Write-Host "Copying desktop app output to local temp run directory..."
-New-Item -ItemType Directory -Force -Path $localAdminDir | Out-Null
+New-Item -ItemType Directory -Force -Path $localAdminDir, $localSidecarDir, $localAgentDir | Out-Null
 Copy-Item -Path (Join-Path $adminBuildDir "*") -Destination $localAdminDir -Recurse -Force
+
+Write-Host "Copying sidecar output to local temp run directory..."
+Copy-Item -Path (Join-Path $sidecarBuildDir "*") -Destination $localSidecarDir -Recurse -Force
+
+Write-Host "Copying agent output to local temp run directory..."
+Copy-Item -Path (Join-Path $agentBuildDir "*") -Destination $localAgentDir -Recurse -Force
 
 $adminProcess = Get-Process -Name "LegacyAccessAdmin" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($null -eq $adminProcess) {
@@ -131,19 +143,15 @@ if (-not $sidecarHealthy) {
     Write-Host "Starting FlaUI sidecar..."
     Remove-Item -Path $sidecarStdoutLog, $sidecarStderrLog -ErrorAction SilentlyContinue
     $sidecarArgs = @(
-        "run",
-        "--project",
-        $sidecarProject,
-        "--",
         "--app-path",
         $adminExe,
         "--evidence-dir",
         $evidenceDir
     )
     $sidecarProcess = Start-Process `
-        -FilePath "dotnet" `
+        -FilePath $sidecarExe `
         -ArgumentList $sidecarArgs `
-        -WorkingDirectory $desktopRoot `
+        -WorkingDirectory $localSidecarDir `
         -RedirectStandardOutput $sidecarStdoutLog `
         -RedirectStandardError $sidecarStderrLog `
         -PassThru
@@ -172,11 +180,10 @@ $env:AAP_DESKTOP_SIDECAR_URL = "http://localhost:5055"
 $env:AAP_CLAIM_LIMIT = "1"
 $env:AAP_POLL_SECONDS = "5"
 
-$agentArgs = @("run", "--project", $agentProject)
+$agentArgs = @()
 if (-not $Continuous) {
-    $agentArgs += "--"
     $agentArgs += "--once"
 }
 
 Write-Host "Starting Windows agent..."
-& dotnet @agentArgs
+& $agentExe @agentArgs

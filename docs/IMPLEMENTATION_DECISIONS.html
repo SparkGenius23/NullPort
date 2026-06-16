@@ -299,10 +299,13 @@ failed to create network access-automation-platform_default</code></pre>
   app output to
   <code>%TEMP%\access-automation-mvp\LegacyAccessAdmin</code> before launching
   it.</p>
+  <p><strong>Update:</strong> extend the same local-copy execution rule to the
+  FlaUI sidecar and Windows agent outputs.</p>
   <p><strong>Reason:</strong> the FlaUI sidecar fix needs to be committed with
   the MVP codebase. Windows can block or prompt when launching executables
-  directly from a mapped Samba drive. Launching the demo app from local temp
-  avoids that prompt while keeping source/build inputs on the shared drive.</p>
+  directly from a mapped Samba drive. Launching the demo app, sidecar, and
+  agent from local temp avoids that prompt while keeping source/build inputs on
+  the shared drive.</p>
 </main>
 </body>
 </html>

@@ -398,9 +398,12 @@ top-level workspace.
 Decision: have the Windows runner copy the built WinForms app output to
 `%TEMP%\access-automation-mvp\LegacyAccessAdmin` before launching it.
 
+Update: extend the same local-copy execution rule to the FlaUI sidecar and
+Windows agent outputs.
+
 Reason:
 
 - The FlaUI sidecar fix needs to be committed with the MVP codebase.
 - Windows can block or prompt when launching executables directly from a mapped
-  Samba drive. Launching the demo app from local temp avoids that prompt while
-  keeping source/build inputs on the shared drive.
+  Samba drive. Launching the demo app, sidecar, and agent from local temp avoids
+  that prompt while keeping source/build inputs on the shared drive.
