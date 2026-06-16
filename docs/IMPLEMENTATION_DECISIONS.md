@@ -388,3 +388,19 @@ agent once unless `-Continuous` is passed.
 
 Consequence: no agent token is committed to source control, and the MVP demo
 has a single Windows command instead of a fragile manual command sequence.
+
+## 22. Tracked Windows Desktop Sample
+
+Decision: move the Windows demo source into
+`samples/windows-desktop` inside the new repo instead of leaving it only in the
+top-level workspace.
+
+Decision: have the Windows runner copy the built WinForms app output to
+`%TEMP%\access-automation-mvp\LegacyAccessAdmin` before launching it.
+
+Reason:
+
+- The FlaUI sidecar fix needs to be committed with the MVP codebase.
+- Windows can block or prompt when launching executables directly from a mapped
+  Samba drive. Launching the demo app from local temp avoids that prompt while
+  keeping source/build inputs on the shared drive.

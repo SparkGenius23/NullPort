@@ -16,13 +16,28 @@ function Join-SharePath {
     return Join-Path -Path $ShareRoot -ChildPath $ChildPath
 }
 
-$desktopRoot = Join-SharePath "desktop-demo"
+function Invoke-Checked {
+    param(
+        [string]$Command,
+        [string[]]$Arguments
+    )
+
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Command failed with exit code $LASTEXITCODE"
+    }
+}
+
+$desktopRoot = Join-SharePath "access-automation-platform\samples\windows-desktop"
 $adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
 $sidecarProject = Join-Path $desktopRoot "LegacyAccessSidecar\LegacyAccessSidecar.csproj"
 $agentRoot = Join-SharePath "access-automation-platform\agents\windows\AccessAutomation.Agent"
 $agentProject = Join-Path $agentRoot "AccessAutomation.Agent.csproj"
 $evidenceDir = Join-SharePath "evidence"
-$adminExe = Join-Path $desktopRoot "LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe"
+$adminBuildDir = Join-Path $desktopRoot "LegacyAccessAdmin\bin\Debug\net8.0-windows"
+$localRunRoot = Join-Path $env:TEMP "access-automation-mvp"
+$localAdminDir = Join-Path $localRunRoot "LegacyAccessAdmin"
+$adminExe = Join-Path $localAdminDir "LegacyAccessAdmin.exe"
 
 Write-Host "Share root: $ShareRoot"
 Write-Host "Backend URL: $BackendUrl"
@@ -31,16 +46,20 @@ Write-Host "Evidence dir: $evidenceDir"
 New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
 
 Write-Host "Checking .NET SDK..."
-dotnet --info | Out-Host
+Invoke-Checked "dotnet" @("--info")
 
 Write-Host "Building desktop demo app..."
-dotnet build $adminProject
+Invoke-Checked "dotnet" @("build", $adminProject)
 
 Write-Host "Building FlaUI sidecar..."
-dotnet build $sidecarProject
+Invoke-Checked "dotnet" @("build", $sidecarProject)
 
 Write-Host "Building Windows agent..."
-dotnet build $agentProject
+Invoke-Checked "dotnet" @("build", $agentProject)
+
+Write-Host "Copying desktop app output to local temp run directory..."
+New-Item -ItemType Directory -Force -Path $localAdminDir | Out-Null
+Copy-Item -Path (Join-Path $adminBuildDir "*") -Destination $localAdminDir -Recurse -Force
 
 $adminProcess = Get-Process -Name "LegacyAccessAdmin" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($null -eq $adminProcess) {

@@ -65,9 +65,9 @@ dotnet --info</code></pre>
   <p>For the first demo, use the existing desktop demo instead of a random real
   vendor app.</p>
   <ul>
-    <li><code>desktop-demo/LegacyAccessAdmin</code>: WinForms legacy access
+    <li><code>samples/windows-desktop/LegacyAccessAdmin</code>: WinForms legacy access
     admin stand-in.</li>
-    <li><code>desktop-demo/LegacyAccessSidecar</code>: FlaUI-powered HTTP
+    <li><code>samples/windows-desktop/LegacyAccessSidecar</code>: FlaUI-powered HTTP
     sidecar that controls the WinForms app.</li>
     <li><code>agents/windows/AccessAutomation.Agent</code>: Windows agent that
     polls the backend, claims jobs, calls the sidecar, uploads evidence, and
@@ -122,19 +122,19 @@ UI shows job status, events, evidence</code></pre>
 dotnet build agents/windows/AccessAutomation.Agent/AccessAutomation.Agent.csproj</code></pre>
   <p>In Windows:</p>
   <pre><code>dotnet --info
-cd Z:\desktop-demo
+cd Z:\access-automation-platform\samples\windows-desktop
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj
 cd Z:\access-automation-platform\agents\windows
 dotnet build .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</code></pre>
 
   <h3>Slice 2: Run Demo App And Sidecar</h3>
-  <pre><code>cd Z:\desktop-demo
+  <pre><code>cd Z:\access-automation-platform\samples\windows-desktop
 dotnet run --project .\LegacyAccessAdmin\LegacyAccessAdmin.csproj</code></pre>
-  <pre><code>cd Z:\desktop-demo
+  <pre><code>cd Z:\access-automation-platform\samples\windows-desktop
 dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   --listen "http://0.0.0.0:5055" `
-  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --app-path "Z:\access-automation-platform\samples\windows-desktop\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
   --evidence-dir "Z:\evidence"</code></pre>
   <pre><code>curl http://&lt;windows-vm-ip&gt;:5055/health</code></pre>
   <p>For the current VM run, use the helper script copied to the Samba share:</p>

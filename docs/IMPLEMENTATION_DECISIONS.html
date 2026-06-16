@@ -290,6 +290,19 @@ failed to create network access-automation-platform_default</code></pre>
   <p><strong>Consequence:</strong> no agent token is committed to source
   control, and the MVP demo has a single Windows command instead of a fragile
   manual command sequence.</p>
+
+  <h2>22. Tracked Windows Desktop Sample</h2>
+  <p><strong>Decision:</strong> move the Windows demo source into
+  <code>samples/windows-desktop</code> inside the new repo instead of leaving it
+  only in the top-level workspace.</p>
+  <p><strong>Decision:</strong> have the Windows runner copy the built WinForms
+  app output to
+  <code>%TEMP%\access-automation-mvp\LegacyAccessAdmin</code> before launching
+  it.</p>
+  <p><strong>Reason:</strong> the FlaUI sidecar fix needs to be committed with
+  the MVP codebase. Windows can block or prompt when launching executables
+  directly from a mapped Samba drive. Launching the demo app from local temp
+  avoids that prompt while keeping source/build inputs on the shared drive.</p>
 </main>
 </body>
 </html>

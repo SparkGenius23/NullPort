@@ -156,7 +156,7 @@ dotnet --info</code></pre>
   <pre><code>https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x64.exe</code></pre>
   <p>Also confirm access to the Linux shared folder, for example as
   <code>Z:\</code>.</p>
-  <pre><code>cd Z:\desktop-demo
+  <pre><code>cd Z:\access-automation-platform\samples\windows-desktop
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>
   <p>Run the desktop app:</p>
@@ -164,7 +164,7 @@ dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>
   <p>Run the sidecar:</p>
   <pre><code>dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   --listen "http://0.0.0.0:5055" `
-  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --app-path "Z:\access-automation-platform\samples\windows-desktop\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
   --evidence-dir "Z:\evidence"</code></pre>
 
   <h2>7. Register A Windows Agent</h2>

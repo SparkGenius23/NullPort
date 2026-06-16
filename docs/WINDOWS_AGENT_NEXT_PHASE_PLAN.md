@@ -77,8 +77,8 @@ vendor app.
 
 Existing demo components:
 
-- `desktop-demo/LegacyAccessAdmin`: WinForms legacy access admin stand-in.
-- `desktop-demo/LegacyAccessSidecar`: FlaUI-powered HTTP sidecar that controls
+- `samples/windows-desktop/LegacyAccessAdmin`: WinForms legacy access admin stand-in.
+- `samples/windows-desktop/LegacyAccessSidecar`: FlaUI-powered HTTP sidecar that controls
   the WinForms app.
 - `agents/windows/AccessAutomation.Agent`: Windows agent that polls the backend,
   claims jobs, calls the sidecar, uploads evidence, and completes/fails jobs.
@@ -151,7 +151,7 @@ In Windows:
 
 ```powershell
 dotnet --info
-cd Z:\desktop-demo
+cd Z:\access-automation-platform\samples\windows-desktop
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj
 cd Z:\access-automation-platform\agents\windows
@@ -163,17 +163,17 @@ dotnet build .\AccessAutomation.Agent\AccessAutomation.Agent.csproj
 In Windows PowerShell terminal 1:
 
 ```powershell
-cd Z:\desktop-demo
+cd Z:\access-automation-platform\samples\windows-desktop
 dotnet run --project .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 ```
 
 In Windows PowerShell terminal 2:
 
 ```powershell
-cd Z:\desktop-demo
+cd Z:\access-automation-platform\samples\windows-desktop
 dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   --listen "http://0.0.0.0:5055" `
-  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --app-path "Z:\access-automation-platform\samples\windows-desktop\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
   --evidence-dir "Z:\evidence"
 ```
 

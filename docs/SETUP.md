@@ -175,7 +175,7 @@ Also confirm access to the shared folder, for example `Z:\`.
 Build the existing desktop demo:
 
 ```powershell
-cd Z:\desktop-demo
+cd Z:\access-automation-platform\samples\windows-desktop
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj
 ```
@@ -191,7 +191,7 @@ Run the sidecar:
 ```powershell
 dotnet run --project .\LegacyAccessSidecar\LegacyAccessSidecar.csproj -- `
   --listen "http://0.0.0.0:5055" `
-  --app-path "Z:\desktop-demo\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
+  --app-path "Z:\access-automation-platform\samples\windows-desktop\LegacyAccessAdmin\bin\Debug\net8.0-windows\LegacyAccessAdmin.exe" `
   --evidence-dir "Z:\evidence"
 ```
 
