@@ -74,6 +74,19 @@ function Wait-HttpHealthy {
     throw "Timed out waiting for $ProcessName at $Uri after $TimeoutSeconds seconds."
 }
 
+function Stop-ExistingProcess {
+    param([string]$Name)
+
+    $processes = Get-Process -Name $Name -ErrorAction SilentlyContinue
+    foreach ($process in $processes) {
+        Write-Host "Stopping existing $Name PID $($process.Id)..."
+        Stop-Process -Id $process.Id -Force
+    }
+    if ($processes) {
+        Start-Sleep -Seconds 1
+    }
+}
+
 $desktopRoot = Join-SharePath "access-automation-platform\samples\windows-desktop"
 $resetScript = Join-Path $desktopRoot "reset-payroll-data.ps1"
 $adminProject = Join-Path $desktopRoot "LegacyAccessAdmin\LegacyAccessAdmin.csproj"
@@ -115,6 +128,10 @@ Invoke-Checked "dotnet" @("build", $sidecarProject)
 Write-Host "Building Windows agent..."
 Invoke-Checked "dotnet" @("build", $agentProject)
 
+Stop-ExistingProcess -Name "AccessAutomation.Agent"
+Stop-ExistingProcess -Name "LegacyAccessSidecar"
+Stop-ExistingProcess -Name "LegacyAccessAdmin"
+
 Write-Host "Copying desktop app output to local temp run directory..."
 New-Item -ItemType Directory -Force -Path $localAdminDir, $localSidecarDir, $localAgentDir | Out-Null
 Copy-Item -Path (Join-Path $adminBuildDir "*") -Destination $localAdminDir -Recurse -Force
@@ -124,13 +141,6 @@ Copy-Item -Path (Join-Path $sidecarBuildDir "*") -Destination $localSidecarDir -
 
 Write-Host "Copying agent output to local temp run directory..."
 Copy-Item -Path (Join-Path $agentBuildDir "*") -Destination $localAgentDir -Recurse -Force
-
-$adminProcess = Get-Process -Name "LegacyAccessAdmin" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($null -ne $adminProcess) {
-    Write-Host "Stopping existing Legacy Access Admin PID $($adminProcess.Id)..."
-    Stop-Process -Id $adminProcess.Id -Force
-    Start-Sleep -Seconds 1
-}
 
 Write-Host "Starting Legacy Access Admin..."
 Start-Process -FilePath $adminExe -WorkingDirectory (Split-Path $adminExe)
