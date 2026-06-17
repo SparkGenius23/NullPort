@@ -3,176 +3,1223 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Access Automation Platform Architecture</title>
+  <title>Access Automation Platform | Payroll Bot POC Architecture</title>
   <style>
     :root {
       color-scheme: light;
-      --ink: #172033;
-      --muted: #5d667a;
-      --line: #d9deea;
-      --panel: #f6f8fb;
-      --accent: #0f766e;
+      --bg: #f6efe4;
+      --paper: rgba(255, 250, 242, 0.94);
+      --paper-solid: #fffaf2;
+      --ink: #211913;
+      --muted: #665d52;
+      --line: #3c3026;
+      --line-soft: rgba(60, 48, 38, 0.22);
+      --green: #0d785d;
+      --green-soft: #dff3e8;
+      --blue: #276a73;
+      --blue-soft: #dceff0;
+      --amber: #c47a19;
+      --amber-soft: #f5dfb7;
+      --rose: #b84d43;
+      --rose-soft: #f3d8d2;
+      --plum: #71506d;
+      --plum-soft: #eadde9;
+      --shadow: 0 18px 48px rgba(47, 34, 23, 0.15);
+      --radius: 12px;
     }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
       margin: 0;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       color: var(--ink);
-      background: #ffffff;
-      line-height: 1.55;
+      background:
+        linear-gradient(90deg, rgba(60, 48, 38, 0.06) 1px, transparent 1px),
+        linear-gradient(0deg, rgba(60, 48, 38, 0.05) 1px, transparent 1px),
+        var(--bg);
+      background-size: 34px 34px;
+      font-family: Aptos, "Segoe UI", Tahoma, sans-serif;
+      line-height: 1.52;
+      letter-spacing: 0;
     }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        linear-gradient(120deg, rgba(255, 250, 242, 0.72), rgba(255, 250, 242, 0.12) 45%, rgba(255, 250, 242, 0.58)),
+        linear-gradient(180deg, rgba(13, 120, 93, 0.07), rgba(196, 122, 25, 0.05) 52%, rgba(113, 80, 109, 0.06));
+      z-index: -1;
+    }
+
+    a {
+      color: var(--green);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+    }
+
     main {
-      max-width: 1060px;
+      width: min(1240px, calc(100% - 36px));
       margin: 0 auto;
-      padding: 48px 28px 72px;
+      padding: 28px 0 76px;
     }
+
+    .hero {
+      min-height: 560px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(360px, 0.92fr);
+      gap: 28px;
+      align-items: stretch;
+      padding: 20px 0 26px;
+    }
+
+    .hero-copy {
+      padding-top: 26px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 32px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--paper-solid);
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 900;
+      text-transform: uppercase;
+      box-shadow: 4px 4px 0 rgba(60, 48, 38, 0.13);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1px solid var(--line);
+      background: var(--green);
+      box-shadow: 0 0 0 3px rgba(13, 120, 93, 0.16);
+    }
+
+    h1, h2, h3, p {
+      margin: 0;
+    }
+
     h1 {
-      margin: 0 0 8px;
-      font-size: 36px;
-      line-height: 1.1;
+      max-width: 780px;
+      margin-top: 22px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 66px;
+      line-height: 0.98;
+      font-weight: 700;
       letter-spacing: 0;
     }
-    h2 {
-      margin-top: 36px;
-      padding-top: 20px;
-      border-top: 1px solid var(--line);
-      font-size: 24px;
-      letter-spacing: 0;
-    }
-    h3 {
-      margin-top: 24px;
-      font-size: 18px;
-      letter-spacing: 0;
-    }
-    p, li {
+
+    .hero-subtitle {
+      max-width: 790px;
+      margin-top: 22px;
       color: var(--muted);
+      font-size: 19px;
     }
-    strong, h1, h2, h3 {
+
+    .hero-subtitle strong {
       color: var(--ink);
     }
-    code {
-      padding: 2px 6px;
-      border: 1px solid var(--line);
-      border-radius: 5px;
-      background: var(--panel);
-      color: var(--accent);
-      font-size: 0.94em;
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 26px;
     }
-    pre {
-      overflow-x: auto;
-      padding: 18px;
+
+    .button-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 0 15px;
       border: 1px solid var(--line);
       border-radius: 8px;
-      background: #111827;
-      color: #e5e7eb;
+      background: var(--green);
+      color: white;
+      font-weight: 900;
+      text-decoration: none;
+      box-shadow: 4px 4px 0 rgba(60, 48, 38, 0.24);
     }
-    pre code {
-      padding: 0;
-      border: 0;
-      background: transparent;
-      color: inherit;
+
+    .button-link.secondary {
+      background: var(--paper-solid);
+      color: var(--ink);
     }
-    .meta {
-      margin-bottom: 32px;
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 30px;
+    }
+
+    .metric {
+      min-height: 96px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--paper);
+      box-shadow: 5px 5px 0 rgba(60, 48, 38, 0.12);
+    }
+
+    .metric b {
+      display: block;
+      margin-bottom: 6px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 32px;
+      line-height: 1;
+    }
+
+    .metric span {
+      display: block;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .live-panel {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--paper-solid);
+      box-shadow: var(--shadow), 8px 8px 0 rgba(60, 48, 38, 0.13);
+      overflow: hidden;
+      min-height: 520px;
+    }
+
+    .live-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      background: #f1e1cd;
+    }
+
+    .window-controls {
+      display: flex;
+      gap: 6px;
+    }
+
+    .window-controls span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid var(--line);
+      background: var(--amber-soft);
+    }
+
+    .demo-stack {
+      padding: 18px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .demo-step {
+      position: relative;
+      padding: 13px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff8ec;
+    }
+
+    .demo-step:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 28px;
+      bottom: -11px;
+      width: 2px;
+      height: 10px;
+      background: var(--line);
+    }
+
+    .kicker {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+
+    .demo-step strong {
+      display: block;
+      color: var(--ink);
+      font-weight: 900;
+    }
+
+    .demo-step span:last-child {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0 0 28px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: rgba(255, 250, 242, 0.9);
+      box-shadow: 5px 5px 0 rgba(60, 48, 38, 0.1);
+    }
+
+    .toc a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--line-soft);
+      border-radius: 999px;
+      background: white;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 900;
+      text-decoration: none;
+    }
+
+    section {
+      margin-top: 30px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 15px;
+    }
+
+    h2 {
+      max-width: 760px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 36px;
+      line-height: 1.08;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+
+    .section-note {
+      max-width: 550px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    h3 {
+      color: var(--ink);
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      padding: 17px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--paper);
+      box-shadow: 5px 5px 0 rgba(60, 48, 38, 0.1);
+    }
+
+    .card p {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .quote {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-left: 6px solid var(--green);
+      border-radius: var(--radius);
+      background: #fff8ec;
+      box-shadow: 5px 5px 0 rgba(60, 48, 38, 0.1);
+      font-size: 18px;
+      color: var(--ink);
+    }
+
+    .quote span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 26px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: #073d2f;
+      font-size: 12px;
+      font-weight: 900;
+      white-space: nowrap;
+    }
+
+    .badge.blue {
+      background: var(--blue-soft);
+      color: #123d42;
+    }
+
+    .badge.amber {
+      background: var(--amber-soft);
+      color: #5d3108;
+    }
+
+    .badge.rose {
+      background: var(--rose-soft);
+      color: #5f1e17;
+    }
+
+    .badge.plum {
+      background: var(--plum-soft);
+      color: #42233d;
+    }
+
+    .diagram-shell {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: #fff9ef;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .diagram-titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--line);
+      background: #f1e1cd;
+    }
+
+    .diagram-titlebar strong {
+      font-size: 14px;
+    }
+
+    .diagram-canvas {
+      overflow-x: auto;
+      padding: 18px;
+    }
+
+    .mermaid {
+      min-width: 0;
+      margin: 0 auto;
+      text-align: center;
+    }
+
+    .mermaid svg {
+      max-width: 100% !important;
+      height: auto !important;
+    }
+
+    .path-list {
+      display: grid;
+      gap: 9px;
+      margin-top: 12px;
+    }
+
+    .path-item {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      padding: 11px;
+      border: 1px solid var(--line-soft);
+      border-radius: 9px;
+      background: #fff8ec;
+    }
+
+    .path-item b {
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    .path-item span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .sequence {
+      counter-reset: step;
+      display: grid;
+      gap: 10px;
+    }
+
+    .step {
+      counter-increment: step;
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+      padding: 13px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--paper-solid);
+      box-shadow: 4px 4px 0 rgba(60, 48, 38, 0.08);
+    }
+
+    .step::before {
+      content: counter(step, decimal-leading-zero);
+      width: 42px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--ink);
+      color: white;
+      font-weight: 900;
+      font-size: 13px;
+    }
+
+    .step strong {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--ink);
+    }
+
+    .step span {
+      display: block;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper-solid);
+      box-shadow: 6px 6px 0 rgba(60, 48, 38, 0.1);
+    }
+
+    table {
+      width: 100%;
+      min-width: 820px;
+      border-collapse: collapse;
+    }
+
+    th, td {
+      padding: 12px 13px;
+      border-bottom: 1px solid var(--line-soft);
+      text-align: left;
+      vertical-align: top;
+      font-size: 14px;
+    }
+
+    th {
+      background: #f1e1cd;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    td {
       color: var(--muted);
     }
-    .callout {
-      padding: 16px 18px;
-      border-left: 4px solid var(--accent);
-      background: var(--panel);
+
+    td strong {
+      color: var(--ink);
+    }
+
+    code {
+      padding: 2px 6px;
+      border: 1px solid var(--line-soft);
       border-radius: 6px;
+      background: #fff4df;
+      color: #205845;
+      font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 0.92em;
+    }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-top: 42px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .mermaid-error {
+      margin: 18px;
+      padding: 14px;
+      border: 1px solid var(--rose);
+      border-radius: 10px;
+      background: var(--rose-soft);
+      color: #5f1e17;
+      font-weight: 800;
+    }
+
+    @media (max-width: 980px) {
+      main {
+        width: min(100% - 24px, 1240px);
+      }
+
+      .hero,
+      .grid-2,
+      .grid-3,
+      h1 {
+        font-size: 48px;
+      }
+
+      .metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 560px) {
+      h1 {
+        font-size: 38px;
+      }
+
+      h2 {
+        font-size: 28px;
+      }
+
+      .metric-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .section-head {
+        display: block;
+      }
+
+      .section-note {
+        margin-top: 8px;
+      }
+
+      .path-item {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      body {
+        background: white;
+      }
+
+      body::before,
+      .toc,
+      .button-link {
+        display: none;
+      }
+
+      main {
+        width: 100%;
+        padding: 0;
+      }
+
+      .card,
+      .metric,
+      .live-panel,
+      .diagram-shell,
+      .table-wrap,
+      .step,
+      .quote {
+        box-shadow: none;
+      }
+
+      section {
+        page-break-inside: avoid;
+      }
     }
   </style>
 </head>
 <body>
 <main>
-  <h1>Access Automation Platform Architecture</h1>
-  <p class="meta">Date: 2026-06-16</p>
+  <header class="hero">
+    <div class="hero-copy">
+      <span class="eyebrow"><span class="dot"></span> Stakeholder architecture brief</span>
+      <h1>Payroll Bot POC Architecture</h1>
+      <p class="hero-subtitle">
+        The POC proves a full ticket-to-bot automation story:
+        <strong>ServiceNow incident + Excel request</strong> to a DB-backed control plane,
+        <strong>payroll-bot-01</strong>, the Windows Payroll Management App, evidence capture,
+        audit trail, and ServiceNow closure.
+      </p>
+      <div class="hero-actions">
+        <a class="button-link" href="#architecture">View Diagrams</a>
+        <a class="button-link secondary" href="#paths">Execution Paths</a>
+        <a class="button-link secondary" href="#validation">Validation Results</a>
+      </div>
+      <div class="metric-grid" aria-label="POC summary">
+        <div class="metric"><b>3</b><span>DB-backed logical queues</span></div>
+        <div class="metric"><b>4</b><span>Payroll recipes modeled</span></div>
+        <div class="metric"><b>2</b><span>End-to-end runs completed</span></div>
+        <div class="metric"><b>0</b><span>Redis or Celery services required</span></div>
+      </div>
+    </div>
+    <aside class="live-panel" aria-label="Current demo path">
+      <div class="live-panel-header">
+        <strong>Current Demo Path</strong>
+        <div class="window-controls" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>
+      <div class="demo-stack">
+        <div class="demo-step">
+          <span class="kicker">Request</span>
+          <strong>ServiceNow incident</strong>
+          <span>Contains structured IAM POC text and a payroll-request.xlsx workbook.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Intake</span>
+          <strong>service_now_intake_queue</strong>
+          <span>Polls, syncs, parses, dedupes, and queues bot jobs in the database.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Execution</span>
+          <strong>bot_job_queue</strong>
+          <span>payroll-bot-01 claims only jobs matching its app, runtime, and recipe support.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Runtime</span>
+          <strong>Windows desktop automation</strong>
+          <span>Sidecar logs into the Payroll Management App and performs the requested action.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Evidence</span>
+          <strong>Screenshots and audit events</strong>
+          <span>Before and after screenshots plus SHA-256 metadata are stored with the job.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Closure</span>
+          <strong>service_now_writeback_queue</strong>
+          <span>Writes work notes and resolves successful or idempotent incidents.</span>
+        </div>
+      </div>
+    </aside>
+  </header>
 
-  <section class="callout">
-    <strong>Product framing:</strong>
-    Access Automation Platform is the execution and evidence layer for approved
-    access operations against non-connected applications. It does not replace
-    SailPoint, ServiceNow, HR workflows, or approval systems.
+  <nav class="toc" aria-label="Page sections">
+    <a href="#summary">Summary</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#sequence">Sequence</a>
+    <a href="#queues">Queues</a>
+    <a href="#data-model">Data Model</a>
+    <a href="#paths">Execution Paths</a>
+    <a href="#windows">Windows Runtime</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#validation">Validation</a>
+    <a href="#next">Next Steps</a>
+  </nav>
+
+  <section id="summary">
+    <div class="section-head">
+      <h2>Executive Summary</h2>
+      <p class="section-note">This is not an approval system. It is the execution and evidence layer for already-approved work against non-connected apps.</p>
+    </div>
+    <div class="grid-2">
+      <div class="quote">
+        Access Automation Platform coordinates safe automation where no connector or clean API exists.
+        <span>ServiceNow remains the intake and request system. The platform turns approved requests into auditable bot work.</span>
+      </div>
+      <div class="card">
+        <h3>What The POC Proved</h3>
+        <p>A real ServiceNow incident with an Excel workbook can create a durable bot job, execute in a Windows desktop payroll app, produce evidence, and write the result back to ServiceNow.</p>
+        <div class="badge-row">
+          <span class="badge">ServiceNow</span>
+          <span class="badge blue">Excel parsing</span>
+          <span class="badge amber">Windows desktop automation</span>
+          <span class="badge plum">Evidence and audit</span>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <h2>Architecture Decisions</h2>
-  <h3>Name</h3>
-  <p>Chosen repo/product name: <code>access-automation-platform</code>. It is broad
-  enough for backend, frontend, agents, recipes, audit, and evidence while still
-  aligning with the existing provisioning-engine language.</p>
+  <section id="architecture">
+    <div class="section-head">
+      <h2>Architecture Diagram</h2>
+      <p class="section-note">Rendered with Mermaid, so the diagram is maintainable while still presentation-ready.</p>
+    </div>
+    <div class="diagram-shell">
+      <div class="diagram-titlebar">
+        <strong>Current Payroll Bot POC Architecture</strong>
+        <span class="badge blue">Mermaid flowchart</span>
+      </div>
+      <div class="diagram-canvas">
+        <pre class="mermaid">
+flowchart LR
+  classDef source fill:#dceff0,stroke:#3c3026,color:#211913,stroke-width:1px
+  classDef control fill:#fff4df,stroke:#3c3026,color:#211913,stroke-width:1px
+  classDef db fill:#dff3e8,stroke:#3c3026,color:#211913,stroke-width:1px
+  classDef win fill:#eadde9,stroke:#3c3026,color:#211913,stroke-width:1px
+  classDef app fill:#f3d8d2,stroke:#3c3026,color:#211913,stroke-width:1px
+  classDef evidence fill:#f5dfb7,stroke:#3c3026,color:#211913,stroke-width:1px
 
-  <h3>System Shape</h3>
-  <p>The platform uses a central FastAPI control plane and runtime-specific agents.
-  Agents run near target applications and execute automation locally.</p>
+  CLI["App-owned CLI<br/>reads seed CSV<br/>creates demo ticket"]:::source
+  SN["ServiceNow incident<br/>structured text<br/>Excel workbook"]:::source
+  Intake["Intake worker<br/>sync, parse, dedupe"]:::control
+  SNQ[("service_now_queue<br/>ticket snapshot + events")]:::db
+  JobQ[("bot_job_queue<br/>job, lease, recipe")]:::db
+  Bot["payroll-bot-01<br/>Windows bot"]:::win
+  Sidecar["Desktop automation sidecar<br/>local UI operations"]:::win
+  App["Payroll Management App<br/>CSV runtime data"]:::app
+  Evidence["Screenshots<br/>before + after"]:::evidence
+  Store[("Evidence + result store<br/>hashes, timeline, state")]:::db
+  WBQ[("writeback queue<br/>waiting, queued, complete")]:::db
+  WB["Writeback worker<br/>note, close, escalate"]:::control
+  Dash["Dashboard<br/>stakeholder trace"]:::control
 
-  <h3>Backend</h3>
-  <p>The backend is Python + FastAPI with PostgreSQL. PostgreSQL is the durable
-  source of truth for jobs, leases, retries, events, results, agents, applications,
-  and evidence metadata.</p>
+  CLI --> SN --> Intake --> SNQ --> JobQ --> Bot --> Sidecar --> App
+  App --> Sidecar --> Evidence --> Store
+  Bot --> Store
+  Store --> WBQ --> WB --> SN
+  Dash -. observes .-> SNQ
+  Dash -. observes .-> JobQ
+  Dash -. shows .-> Store
+  Dash -. observes .-> WBQ
+        </pre>
+      </div>
+    </div>
+  </section>
 
-  <h3>Agents</h3>
-  <p>Windows desktop automation uses a C#/.NET agent with FlaUI. Agents pull jobs
-  over outbound HTTPS, claim by capability, execute app-side recipes, upload
-  evidence, and complete or fail the job.</p>
+  <section id="sequence">
+    <div class="section-head">
+      <h2>End-to-End Sequence</h2>
+      <p class="section-note">The bot is not blocked on ServiceNow writeback. Local execution finishes first, then writeback runs from a separate queue.</p>
+    </div>
+    <div class="diagram-shell">
+      <div class="diagram-titlebar">
+        <strong>Ticket to Bot to ServiceNow Closure</strong>
+        <span class="badge plum">Mermaid sequence diagram</span>
+      </div>
+      <div class="diagram-canvas">
+        <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant CLI as App CLI
+  participant SN as ServiceNow
+  participant Intake as service_now_worker
+  participant DB as DB queues
+  participant Bot as payroll-bot-01
+  participant Sidecar as Desktop sidecar
+  participant App as Payroll App
+  participant Writeback as writeback_worker
 
-  <h3>Job Granularity</h3>
-  <p>One job represents one app action: one user, one application, one entitlement,
-  and one action such as grant or remove.</p>
+  CLI->>SN: Create IAM POC incident and attach payroll-request.xlsx
+  Intake->>SN: Poll matching incidents
+  Intake->>DB: Store ticket snapshot and ticket events
+  Intake->>SN: Download workbook attachment
+  Intake->>DB: Store parsed payload and create automation_job
+  Bot->>DB: Heartbeat and claim supported job
+  DB-->>Bot: Return job only if app, capability, recipe, and target bot match
+  Bot->>Sidecar: login and open employee list
+  Sidecar->>App: Operate desktop UI controls
+  Bot->>Sidecar: search, verify, action, verify
+  Sidecar->>App: Grant, remove, or disable
+  Sidecar-->>Bot: before and after screenshots plus raw state
+  Bot->>DB: Upload evidence and complete job
+  Writeback->>DB: Find terminal ServiceNow jobs
+  Writeback->>SN: Add work note and resolve or escalate
+  Writeback->>DB: Mark writeback complete and append ticket event
+        </pre>
+      </div>
+    </div>
+  </section>
 
-  <h3>Evidence</h3>
-  <p>The agent captures local screenshots and structured execution events, then
-  uploads the evidence bundle to the main server. The server stores artifact
-  metadata and checksums in PostgreSQL and files in managed storage.</p>
+  <section id="queues">
+    <div class="section-head">
+      <h2>Queue Design</h2>
+      <p class="section-note">The POC uses database-backed logical queues. Redis, Celery, RabbitMQ, and Kafka are intentionally deferred.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>service_now_intake_queue</h3>
+        <p>Backed by <code>servicenow_tickets</code> and <code>servicenow_ticket_events</code>. One MVP worker polls ServiceNow, syncs snapshots, parses text or attachments, dedupes by ticket/job references, and creates bot jobs.</p>
+        <div class="badge-row"><span class="badge blue">10s polling</span><span class="badge amber">single worker</span></div>
+      </div>
+      <div class="card">
+        <h3>bot_job_queue</h3>
+        <p>Backed by <code>automation_jobs</code> and <code>automation_job_events</code>. Bots poll a shared queue, but SQL filtering plus recipe checks prevent unsupported work from being returned.</p>
+        <div class="badge-row"><span class="badge">common queue</span><span class="badge plum">server-side filtered</span></div>
+      </div>
+      <div class="card">
+        <h3>service_now_writeback_queue</h3>
+        <p>Backed by <code>writeback_status</code> on the ServiceNow ticket row. It waits for terminal job status and then writes notes, closes success/idempotent outcomes, or escalates failures.</p>
+        <div class="badge-row"><span class="badge">async writeback</span><span class="badge rose">failure isolated</span></div>
+      </div>
+    </div>
+  </section>
 
-  <h2>Component Interaction</h2>
-  <pre><code>ServiceNow / approved source
-        |
-        v
-Backend intake adapter
-        |
-        v
-Postgres jobs + app registry + audit events
-        ^
-        |
-Agent polls and claims by capability
-        |
-        v
-Runtime recipe executes near target app
-        |
-        v
-Screenshots + events + result uploaded to backend
-        |
-        v
-Frontend displays status and evidence</code></pre>
+  <section id="data-model">
+    <div class="section-head">
+      <h2>Data Model</h2>
+      <p class="section-note">The database is the source of truth for queue state, bot leases, ticket parsing, evidence metadata, and audit.</p>
+    </div>
+    <div class="diagram-shell">
+      <div class="diagram-titlebar">
+        <strong>Core Tables and Relationships</strong>
+        <span class="badge amber">Mermaid ER diagram</span>
+      </div>
+      <div class="diagram-canvas">
+        <pre class="mermaid">
+erDiagram
+  TARGET_APPLICATIONS ||--o{ AUTOMATION_JOBS : owns
+  AUTOMATION_AGENTS ||--o{ AUTOMATION_JOBS : claims
+  AUTOMATION_JOBS ||--o{ AUTOMATION_JOB_EVENTS : records
+  AUTOMATION_JOBS ||--o{ EVIDENCE_ARTIFACTS : has
+  AUTOMATION_JOBS ||--o| AUTOMATION_RESULTS : produces
+  SERVICENOW_TICKETS ||--o{ SERVICENOW_TICKET_EVENTS : records
+  SERVICENOW_TICKETS ||--o{ AUTOMATION_JOBS : creates
 
-  <h2>Backend Modules</h2>
-  <ul>
-    <li><strong>applications:</strong> target app registry and runtime/capability mapping.</li>
-    <li><strong>agents:</strong> registration, token identity, heartbeat, and capabilities.</li>
-    <li><strong>jobs:</strong> creation, claim leases, retries, cancellation, completion, and failure.</li>
-    <li><strong>events:</strong> timestamped execution timeline.</li>
-    <li><strong>evidence:</strong> artifact upload, checksum calculation, storage, and metadata.</li>
-    <li><strong>servicenow:</strong> polling adapter for approved tickets and status write-back.</li>
-  </ul>
+  TARGET_APPLICATIONS {
+    string app_key
+    string runtime_type
+    string required_capability
+    json allowed_actions
+    string active_recipe
+  }
+  AUTOMATION_AGENTS {
+    string name
+    json capabilities
+    json supported_app_keys
+    json supported_recipe_keys
+    string status
+    datetime last_seen_at
+  }
+  AUTOMATION_JOBS {
+    string action
+    json user_ref
+    json entitlement_ref
+    string recipe_key
+    string status
+    string target_agent_id
+    datetime claimed_until
+  }
+  EVIDENCE_ARTIFACTS {
+    string file_name
+    string storage_path
+    string sha256
+    int size_bytes
+    string label
+  }
+  SERVICENOW_TICKETS {
+    string number
+    string sys_id
+    json parsed_payload
+    json created_job_ids
+    string writeback_status
+  }
+        </pre>
+      </div>
+    </div>
+  </section>
 
-  <h2>Job Lifecycle</h2>
-  <p>Initial statuses: <code>queued</code>, <code>claimed</code>,
-  <code>running</code>, <code>succeeded</code>, <code>already_present</code>,
-  <code>already_absent</code>, <code>blocked</code>, <code>escalated</code>,
-  <code>business_error</code>, <code>technical_error</code>,
-  <code>retry_scheduled</code>, <code>dead_lettered</code>, and
-  <code>cancelled</code>.</p>
+  <section id="paths">
+    <div class="section-head">
+      <h2>Execution Paths</h2>
+      <p class="section-note">The stakeholder view is intentionally simple: positive path, negative path, and elevated access path.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Positive Path</h3>
+        <p>A valid ServiceNow incident and workbook are parsed, mapped to a supported recipe, claimed by <code>payroll-bot-01</code>, executed in the Payroll Management App, verified, evidenced, and closed in ServiceNow.</p>
+        <div class="path-list">
+          <div class="path-item"><b>Grant</b><span>Role absent before, role present after, result <code>succeeded</code>.</span></div>
+          <div class="path-item"><b>Remove</b><span>Role present before, role absent after, result <code>succeeded</code>.</span></div>
+          <div class="path-item"><b>Close</b><span>Writeback adds work notes and resolves the incident.</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Negative Path</h3>
+        <p>If the request cannot be safely executed, the platform records the reason, keeps evidence and timeline data, and avoids pretending the work succeeded.</p>
+        <div class="path-list">
+          <div class="path-item"><b>Parse</b><span>Missing fields, unsupported app, or unsupported action becomes <code>parse_failed</code>.</span></div>
+          <div class="path-item"><b>Business</b><span>User not found, disabled user, non-human account, or safeguard failure becomes <code>business_error</code> or <code>blocked</code>.</span></div>
+          <div class="path-item"><b>Technical</b><span>Bot or UI failures retry where safe, then escalate with full job events.</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Elevated Access Path</h3>
+        <p>High-risk actions use explicit confirmation inside the Payroll Management App. The bot can type the confirmation token, capture evidence, and verify the final state.</p>
+        <div class="path-list">
+          <div class="path-item"><b>Admin grant</b><span>Payroll Admin grant requires typing <code>CONFIRM</code> before the app changes the role.</span></div>
+          <div class="path-item"><b>Disable</b><span>Disable account also requires confirmation and checks account safety first.</span></div>
+          <div class="path-item"><b>Protection</b><span>Already-present, already-absent, and final-admin safety paths are handled without unsafe repeated changes.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-  <h2>Testing Direction</h2>
-  <p>Use real FastAPI request/response integration tests and real SQLAlchemy
-  sessions. Avoid excessive mocking. Stub or record only external HTTP systems
-  such as ServiceNow.</p>
+  <section id="windows">
+    <div class="section-head">
+      <h2>Windows Runtime</h2>
+      <p class="section-note">The bot runs near the target app because desktop automation needs a real Windows session, UI timing, screenshots, and local recovery.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Payroll Management App</h3>
+        <p>WinForms desktop app renamed from the old Legacy Access Admin demo. It now has login, employee list, employee detail, current roles, add/remove role controls, disable account, elevated confirmation dialogs, and an activity log.</p>
+        <div class="badge-row"><span class="badge blue">admin / admin</span><span class="badge amber">payroll-users.csv</span><span class="badge plum">activity log screenshots</span></div>
+      </div>
+      <div class="card">
+        <h3>Desktop Automation Sidecar</h3>
+        <p>Local HTTP sidecar used by the bot for operations: login, open employee list, search employee, verify permission, grant role, remove role, disable account, confirm elevated action, and capture screenshots.</p>
+        <div class="badge-row"><span class="badge">127.0.0.1:5055</span><span class="badge blue">desktop automation</span><span class="badge rose">stale dialog guard</span></div>
+      </div>
+      <div class="card">
+        <h3>Windows Agent</h3>
+        <p><code>payroll-bot-01</code> heartbeats, claims one job at a time, emits timeline events, calls the sidecar, uploads evidence, and completes the job with before and after state.</p>
+        <div class="badge-row"><span class="badge">desktop_fla_ui</span><span class="badge blue">payroll_management</span><span class="badge amber">recipe allow-list</span></div>
+      </div>
+      <div class="card">
+        <h3>Runner Script</h3>
+        <p><code>run-desktop-mvp.ps1</code> resets payroll demo data, builds the app, sidecar, and agent, copies outputs to a temp run directory, starts processes, checks health, and runs the bot continuously.</p>
+        <div class="badge-row"><span class="badge">one command startup</span><span class="badge plum">Z:\ shared source</span><span class="badge rose">process cleanup</span></div>
+      </div>
+    </div>
+  </section>
 
-  <h2>Scale Path</h2>
-  <p>The MVP should scale by adding agents, runtime capabilities, app recipes,
-  object storage, live observation, and stronger agent identity. Message brokers
-  and mTLS are deferred until operational need is clear.</p>
+  <section id="evidence">
+    <div class="section-head">
+      <h2>Evidence And Audit</h2>
+      <p class="section-note">The demo is designed to be explainable after the fact, not just operational in the moment.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Timeline</h3>
+        <p>Every job records events such as claimed, started, login, search, validate, verify, action, screenshot uploaded, completed, failed, and retry scheduled.</p>
+      </div>
+      <div class="card">
+        <h3>Screenshots</h3>
+        <p>The sidecar captures search, details-before, and details-after images. The dashboard can display screenshots from job dialogs.</p>
+      </div>
+      <div class="card">
+        <h3>Integrity</h3>
+        <p>Evidence metadata includes job ID, bot ID, file name, content type, storage path, size, SHA-256 hash, label, and timestamp.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="validation">
+    <div class="section-head">
+      <h2>Validation Results</h2>
+      <p class="section-note">These were completed during the POC against real ServiceNow incidents and the Windows Payroll Management App.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Incident</th>
+            <th>Request</th>
+            <th>Recipe</th>
+            <th>Bot Result</th>
+            <th>Evidence</th>
+            <th>ServiceNow Writeback</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>INC0010012</strong></td>
+            <td>Grant Payroll Viewer to E1007</td>
+            <td><code>standard_grant_role</code></td>
+            <td><code>succeeded</code> on first attempt</td>
+            <td>Before and after screenshots uploaded with SHA-256 hashes</td>
+            <td>Resolved with state <code>6</code> and close notes</td>
+          </tr>
+          <tr>
+            <td><strong>INC0010013</strong></td>
+            <td>Remove Payroll Viewer from E1008</td>
+            <td><code>standard_remove_role</code></td>
+            <td><code>succeeded</code> on first attempt</td>
+            <td>Before and after screenshots uploaded with SHA-256 hashes</td>
+            <td>Resolved with state <code>6</code> and close notes</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="what-we-built">
+    <div class="section-head">
+      <h2>What We Built</h2>
+      <p class="section-note">This is the current POC capability set represented in code.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>ServiceNow Integration</h3>
+        <p>Safe CLI ticket creation from payroll CSV, Excel workbook attachment, intake polling, attachment parsing, ticket events, dedupe, and writeback close/escalate behavior.</p>
+      </div>
+      <div class="card">
+        <h3>Backend Control Plane</h3>
+        <p>Applications, bots, jobs, leases, status transitions, ticket events, job events, evidence artifacts, result summaries, queue status, and health endpoints.</p>
+      </div>
+      <div class="card">
+        <h3>Server-Side Matching</h3>
+        <p>Common bot queue with backend claim filtering by required capability, supported app keys, supported recipe keys, optional target bot, and app enabled state.</p>
+      </div>
+      <div class="card">
+        <h3>Payroll Desktop Runtime</h3>
+        <p>CSV-backed Payroll Management App, reset script, desktop automation sidecar, Windows bot runner, login-aware recipes, confirmation dialogs, and screenshot capture.</p>
+      </div>
+      <div class="card">
+        <h3>Dashboard</h3>
+        <p>Enterprise dashboard for applications, bots, jobs, ServiceNow queues, evidence dialogs, screenshots, health polling, status colors, and live activity.</p>
+      </div>
+      <div class="card">
+        <h3>Demo Operations</h3>
+        <p>Validated runbook: start backend/frontend, run Windows script, create incident through CLI, sync intake, monitor bot job, verify evidence, run writeback.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="next">
+    <div class="section-head">
+      <h2>Production Hardening Path</h2>
+      <p class="section-note">The domain model can stay stable while infrastructure gets stronger.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Area</th>
+            <th>Current POC</th>
+            <th>Production Direction</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Database</strong></td>
+            <td>SQLite local run, Postgres-shaped SQLAlchemy models.</td>
+            <td>Postgres, migrations, backup, retention, operational indexes, and tenant separation.</td>
+          </tr>
+          <tr>
+            <td><strong>Queues</strong></td>
+            <td>DB-backed logical queues.</td>
+            <td>Keep DB source of truth; add Redis/Celery or broker only when throughput or isolation requires it.</td>
+          </tr>
+          <tr>
+            <td><strong>Bot Security</strong></td>
+            <td>Per-bot token and heartbeat.</td>
+            <td>Token rotation, scoped credentials, mTLS or signed agent identity, and stronger audit logs.</td>
+          </tr>
+          <tr>
+            <td><strong>Evidence</strong></td>
+            <td>Local file storage and VM shared screenshot directory.</td>
+            <td>Object storage, encryption, retention controls, redaction, and exportable evidence bundles.</td>
+          </tr>
+          <tr>
+            <td><strong>Recipes</strong></td>
+            <td>Payroll recipes embedded in the Windows bot.</td>
+            <td>Versioned recipe packages, simulator tests, rollout controls, and reusable runtime primitives.</td>
+          </tr>
+          <tr>
+            <td><strong>ServiceNow</strong></td>
+            <td>Polling, attachment parsing, work notes, close/escalate.</td>
+            <td>Assignment governance, attachment writeback, retry policy, and richer operational dashboards.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>Access Automation Platform | Payroll Bot POC Architecture</span>
+    <span>Updated: 2026-06-17</span>
+  </footer>
 </main>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+
+  mermaid.initialize({
+    startOnLoad: true,
+    securityLevel: "loose",
+    theme: "base",
+    themeVariables: {
+      background: "#fff9ef",
+      primaryColor: "#fff4df",
+      primaryTextColor: "#211913",
+      primaryBorderColor: "#3c3026",
+      lineColor: "#3c3026",
+      secondaryColor: "#dff3e8",
+      tertiaryColor: "#dceff0",
+      fontFamily: "Aptos, Segoe UI, Tahoma, sans-serif",
+      clusterBkg: "#fffaf2",
+      clusterBorder: "#3c3026",
+      noteBkgColor: "#f5dfb7",
+      noteTextColor: "#211913",
+      noteBorderColor: "#3c3026"
+    },
+    flowchart: {
+      htmlLabels: true,
+      curve: "basis",
+      nodeSpacing: 38,
+      rankSpacing: 52
+    },
+    sequence: {
+      mirrorActors: false,
+      actorMargin: 70,
+      messageMargin: 42,
+      boxMargin: 12
+    },
+    er: {
+      diagramPadding: 18
+    }
+  });
+
+  window.addEventListener("error", (event) => {
+    if (String(event.message || "").toLowerCase().includes("mermaid")) {
+      const firstDiagram = document.querySelector(".diagram-canvas");
+      if (firstDiagram && !document.querySelector(".mermaid-error")) {
+        const warning = document.createElement("div");
+        warning.className = "mermaid-error";
+        warning.textContent = "Mermaid could not render. Check network access to cdn.jsdelivr.net or open the file with internet access.";
+        firstDiagram.prepend(warning);
+      }
+    }
+  });
+</script>
 </body>
 </html>
-
