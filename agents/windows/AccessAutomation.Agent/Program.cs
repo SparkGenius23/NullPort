@@ -95,7 +95,7 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
 
 static async Task EnsureReadyAsync(AgentJob job, BackendClient backend, SidecarClient sidecar)
 {
-    await backend.EventAsync(job.Id, "preamble", "ensuring Payroll Management App is running and logged in");
+    await backend.EventAsync(job.Id, "step", "preamble: ensuring Payroll Management App is running and logged in");
     var login = await OperationAsync(job, "login", backend, sidecar);
     if (IsExceptional(login, out var loginStatus))
     {
