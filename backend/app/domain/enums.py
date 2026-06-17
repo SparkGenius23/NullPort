@@ -24,6 +24,7 @@ class AgentStatus(StrEnum):
 class EventType(StrEnum):
     CLAIMED = "claimed"
     STARTED = "started"
+    PREAMBLE = "preamble"
     STEP = "step"
     SCREENSHOT = "screenshot"
     WARNING = "warning"
