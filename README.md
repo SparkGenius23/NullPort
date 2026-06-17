@@ -1,0 +1,295 @@
+# Access Automation Platform
+
+Access Automation Platform is a control plane and bot runtime for executing
+approved access changes in non-connected applications.
+
+It is designed for systems that cannot be controlled through a normal
+SailPoint/IGA connector, SCIM API, REST API, or vendor integration. The platform
+receives approved work, routes it to a capable bot, operates the target system,
+verifies the result, stores evidence, and writes status back to ServiceNow.
+
+## What This POC Proves
+
+The current POC demonstrates a full ticket-to-bot-to-evidence workflow:
+
+```text
+ServiceNow incident with payroll-request.xlsx
+  -> ServiceNow intake worker
+  -> parsed request and automation job
+  -> payroll-bot-01 claims the job
+  -> Windows Payroll Management App is operated through the desktop UI
+  -> before/after screenshots are uploaded
+  -> dashboard shows ticket/job/bot trace
+  -> ServiceNow writeback worker resolves or escalates the incident
+```
+
+This is intentionally not a generic approval system. ServiceNow, SailPoint, HR,
+and access review tools remain the request, approval, and policy systems. This
+platform is the execution and evidence layer.
+
+## Core Concepts
+
+| Concept | Meaning |
+| --- | --- |
+| Application | Target system to operate, for example `payroll_management`. |
+| Bot | Worker process capable of executing recipes against specific apps. |
+| Recipe | Execution path such as standard grant, standard remove, elevated grant, or disable account. |
+| Job | One app/action/user/entitlement unit of work. |
+| Evidence | Screenshots and metadata uploaded by the bot after execution. |
+| Intake worker | Syncs ServiceNow tickets, parses request attachments, and creates jobs. |
+| Writeback worker | Updates ServiceNow after terminal bot results exist. |
+
+## Repository Layout
+
+```text
+access-automation-platform/
+|-- backend/                         FastAPI control plane
+|   |-- app/api/                     REST API routes
+|   |-- app/db/                      SQLAlchemy models/session
+|   |-- app/domain/                  enums and Pydantic schemas
+|   |-- app/services/                business logic
+|   |-- app/workers/                 intake and writeback loops
+|   `-- tests/                       integration tests
+|-- frontend/                        React + TanStack Query + shadcn dashboard
+|-- agents/windows/                  C# Windows bot
+|-- samples/windows-desktop/         Payroll Management App and desktop sidecar
+|-- scripts/                         ServiceNow CLI and Windows runner
+|-- contracts/                       agent/evidence JSON schemas
+|-- docs/                            architecture, setup, decisions
+`-- docker-compose.yml               local Postgres/backend/frontend stack
+```
+
+## Architecture
+
+The backend is a modular FastAPI app backed by PostgreSQL. Bots pull work from a
+common DB-backed queue. The server filters claims by capability, supported app,
+supported recipe, and optional target bot.
+
+```text
+ServiceNow
+  -> backend intake worker
+  -> PostgreSQL ticket/job queues
+  -> Windows bot polling over HTTP
+  -> local desktop sidecar
+  -> target desktop app
+  -> evidence upload
+  -> backend writeback worker
+  -> ServiceNow work notes / close / escalation
+```
+
+The current Windows demo uses a local sidecar so the bot can keep platform
+responsibilities separate from desktop UI automation details.
+
+## Quick Start
+
+From this folder:
+
+```bash
+docker compose up --build
+```
+
+Open:
+
+```text
+Frontend: http://127.0.0.1:5173
+Backend:  http://127.0.0.1:8000
+OpenAPI:  http://127.0.0.1:8000/docs
+Health:   http://127.0.0.1:8000/api/v1/health
+```
+
+The backend reads ServiceNow credentials from the root workspace `.env` or from
+`AAP_SERVICENOW_*` variables.
+
+Expected root `.env` shape:
+
+```dotenv
+SN_INSTANCE=devXXXXX.service-now.com
+SN_USER=admin
+SN_PASS=<password>
+```
+
+Do not commit secrets.
+
+## Local Development
+
+### Backend
+
+```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -e ".[dev]"
+export AAP_DATABASE_URL='sqlite+aiosqlite:///./dev.db'
+export AAP_AUTO_CREATE_DB=true
+uvicorn app.main:app --reload
+```
+
+For tests, use this repo's Postgres container:
+
+```bash
+cd ..
+docker compose up -d postgres
+cd backend
+. .venv/bin/activate
+pytest
+```
+
+### Frontend
+
+```bash
+cd frontend
+pnpm install
+pnpm dev
+```
+
+Build check:
+
+```bash
+pnpm build
+```
+
+## Payroll Desktop Demo
+
+The Windows demo target is the Payroll Management App.
+
+Built-in scenarios:
+
+| Scenario | Employee | Action | Role |
+| --- | --- | --- | --- |
+| `standard-grant` | `E1007` | grant | Payroll Viewer |
+| `standard-remove` | `E1008` | remove | Payroll Viewer |
+| `elevated-admin-grant` | `E1018` | grant | Payroll Admin |
+| `disable-account` | `E1010` | disable | account |
+
+The demo app data lives in:
+
+```text
+samples/windows-desktop/payroll-users.seed.csv
+samples/windows-desktop/payroll-users.csv
+```
+
+The Windows VM normally maps the Linux share as `Z:\`.
+
+Run from Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Z:\access-automation-platform\scripts\windows\run-desktop-mvp.ps1 `
+  -AgentToken "<agent token>" `
+  -BackendUrl "http://192.168.122.1:8000/api/v1" `
+  -Continuous
+```
+
+That script:
+
+1. Resets payroll demo data.
+2. Builds the desktop app, desktop sidecar, and Windows bot.
+3. Copies binaries to a local temp run directory.
+4. Starts the Payroll Management App.
+5. Starts the desktop sidecar.
+6. Checks sidecar and backend health.
+7. Starts `payroll-bot-01`.
+
+Evidence is written under `Z:\evidence` and uploaded to the backend for each
+completed job.
+
+## ServiceNow CLI
+
+Use the CLI to create valid demo incidents from the payroll seed CSV:
+
+```bash
+scripts/servicenow_cli.py suggest-payroll-tickets
+scripts/servicenow_cli.py create-payroll-ticket --scenario standard-grant
+scripts/servicenow_cli.py create-payroll-ticket --scenario standard-remove
+scripts/servicenow_cli.py create-payroll-ticket --scenario elevated-admin-grant
+scripts/servicenow_cli.py create-payroll-ticket --scenario disable-account
+```
+
+By default, `create-payroll-ticket` uploads `payroll-request.xlsx`. The backend
+prefers supported attachments and falls back to structured ticket text only when
+no supported attachment is available.
+
+Clean demo incidents from ServiceNow:
+
+```bash
+scripts/servicenow_cli.py delete-poc-incidents --yes
+```
+
+The delete command is intentionally scoped to IAM POC payroll incidents.
+
+## Dashboard
+
+The dashboard shows:
+
+- ServiceNow connection and queue status.
+- Intake and writeback controls.
+- Synced ServiceNow tickets and parsed request rows.
+- Created automation jobs.
+- Bot status, supported apps, supported recipes, and matching queue.
+- Job timelines and evidence screenshots.
+
+Primary tabs:
+
+- `ServiceNow`
+- `Applications`
+- `Jobs`
+- `Bots`
+
+## API Highlights
+
+ServiceNow:
+
+```text
+GET  /api/v1/servicenow/connection
+POST /api/v1/servicenow/connection/test
+POST /api/v1/servicenow/intake/sync
+POST /api/v1/servicenow/writeback/run
+GET  /api/v1/servicenow/tickets
+GET  /api/v1/servicenow/tickets/{ticket_id}/events
+```
+
+Bots and jobs:
+
+```text
+POST /api/v1/agents/register
+POST /api/v1/agent/heartbeat
+POST /api/v1/agent/jobs/claim
+POST /api/v1/agent/jobs/{job_id}/events
+POST /api/v1/agent/jobs/{job_id}/evidence
+POST /api/v1/agent/jobs/{job_id}/complete
+POST /api/v1/agent/jobs/{job_id}/fail
+GET  /api/v1/jobs/{job_id}/evidence/{artifact_id}/content
+```
+
+## Safety Model
+
+- Bots only claim jobs matching their registered capability, app support,
+  recipe support, and optional target bot.
+- Grant jobs can retry after technical errors.
+- Remove jobs do not blindly retry after technical errors; they escalate because
+  the target system may have partially changed.
+- Bot completion persists locally first.
+- ServiceNow writeback is separate so slow upstream API calls do not block bot
+  execution.
+- Evidence artifacts are checksummed and linked to job results.
+
+## Documentation
+
+Read in this order:
+
+1. [Architecture](docs/ARCHITECTURE.md)
+2. [Setup](docs/SETUP.md)
+3. [Implementation Decisions](docs/IMPLEMENTATION_DECISIONS.md)
+4. [Windows Agent Next Phase Plan](docs/WINDOWS_AGENT_NEXT_PHASE_PLAN.md)
+
+Stakeholder-friendly HTML versions are kept beside the Markdown docs.
+
+## Current Limitations
+
+- Payroll Management App is a controlled demo target, not a real vendor system.
+- Runtime/recipe metadata is still mostly code/config, not a full recipe catalog.
+- Evidence storage is local for the POC.
+- ServiceNow writeback currently targets incident-style fields.
+- Slack, Vault, WORM audit storage, and production packaging are future slices.
+- Real client apps require onboarding validation before automation can be
+  claimed.
+
