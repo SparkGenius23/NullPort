@@ -595,6 +595,7 @@ internal sealed class MainForm : Form
     private void SetStatus(string message)
     {
         _status.Text = message;
+        _status.AccessibleName = message;
         _status.AccessibleDescription = message;
         AddActivity(message);
     }
