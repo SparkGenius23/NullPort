@@ -554,7 +554,6 @@ internal sealed class MainForm : Form
         var currentRoles = _selected.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var grantable = AvailableRoles
             .Where(role => !currentRoles.Contains(role))
-            .OrderBy(role => role)
             .Cast<object>()
             .ToArray();
         var removable = _selected.Roles

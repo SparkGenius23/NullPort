@@ -117,6 +117,15 @@ internal sealed record DesktopOperationResponse(
 
 internal sealed class LegacyAccessDriver
 {
+    private static readonly string[] AvailableRoles =
+    {
+        "Payroll Viewer",
+        "Payroll Processor",
+        "Payroll Approver",
+        "Payroll Auditor",
+        "Payroll Admin",
+    };
+
     private readonly SidecarOptions _options;
 
     public LegacyAccessDriver(SidecarOptions options)
@@ -132,6 +141,7 @@ internal sealed class LegacyAccessDriver
                      ?? throw new InvalidOperationException("Payroll Management App main window not found.");
 
         window.Focus();
+        DismissStaleConfirmationDialogs(application, automation);
         LoginIfNeeded(window);
         if (request.Operation == "login")
         {
@@ -243,7 +253,10 @@ internal sealed class LegacyAccessDriver
     private DesktopOperationResponse AddPermission(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
         var before = CaptureEvidence(window, request, "details-before");
-        SelectCombo(window, "cmbGrantRole", request.Role);
+        if (!request.Role.Equals(DefaultGrantRole(window), StringComparison.OrdinalIgnoreCase))
+        {
+            SelectCombo(window, "cmbGrantRole", request.Role);
+        }
         Button(window, "btnGrantRole").Invoke();
         ConfirmIfDialog(application, automation);
         var status = Status(window);
@@ -345,10 +358,7 @@ internal sealed class LegacyAccessDriver
     private static void ConfirmIfDialog(Application application, UIA3Automation automation)
     {
         Thread.Sleep(250);
-        var dialog = application.GetAllTopLevelWindows(automation)
-            .FirstOrDefault(w => string.Equals(w.AutomationId, "dlgElevatedConfirmation", StringComparison.OrdinalIgnoreCase)
-                                 || string.Equals(w.Name, "Grant Payroll Admin", StringComparison.OrdinalIgnoreCase)
-                                 || string.Equals(w.Name, "Disable Account", StringComparison.OrdinalIgnoreCase));
+        var dialog = FindConfirmationDialog(application, automation);
         if (dialog is null)
         {
             return;
@@ -357,6 +367,26 @@ internal sealed class LegacyAccessDriver
         TextBox(dialog, "txtConfirmation").Text = "CONFIRM";
         Button(dialog, "btnConfirm").Invoke();
         Thread.Sleep(250);
+    }
+
+    private static void DismissStaleConfirmationDialogs(Application application, UIA3Automation automation)
+    {
+        var dialog = FindConfirmationDialog(application, automation);
+        if (dialog is null)
+        {
+            return;
+        }
+
+        Button(dialog, "btnCancel").Invoke();
+        Thread.Sleep(250);
+    }
+
+    private static Window? FindConfirmationDialog(Application application, UIA3Automation automation)
+    {
+        return application.GetAllTopLevelWindows(automation)
+            .FirstOrDefault(w => string.Equals(w.AutomationId, "dlgElevatedConfirmation", StringComparison.OrdinalIgnoreCase)
+                                 || string.Equals(w.Name, "Grant Payroll Admin", StringComparison.OrdinalIgnoreCase)
+                                 || string.Equals(w.Name, "Disable Account", StringComparison.OrdinalIgnoreCase));
     }
 
     private string CaptureEvidence(Window window, DesktopOperationRequest request, string label)
@@ -374,6 +404,12 @@ internal sealed class LegacyAccessDriver
     private static bool HasRole(Window window, string role)
     {
         return Roles(window).Contains(role, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string DefaultGrantRole(Window window)
+    {
+        var currentRoles = Roles(window).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return AvailableRoles.FirstOrDefault(role => !currentRoles.Contains(role)) ?? "";
     }
 
     private static IReadOnlyList<string> Roles(Window window)
