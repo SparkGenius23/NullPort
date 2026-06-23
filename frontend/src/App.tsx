@@ -513,7 +513,7 @@ function SlackView({
 
 function SlackAccessRequestTable({ requests }: { requests: SlackAccessRequest[] }) {
   return (
-    <ScrollPanel size="normal" className="border bg-background/35">
+    <ScrollPanel size="normal" className="border bg-background/35" data-testid="slack-access-requests-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -545,7 +545,7 @@ function SlackAccessRequestTable({ requests }: { requests: SlackAccessRequest[] 
 
 function SlackTicketThreadTable({ threads }: { threads: SlackTicketThread[] }) {
   return (
-    <ScrollPanel size="normal" className="border bg-background/35">
+    <ScrollPanel size="normal" className="border bg-background/35" data-testid="slack-ticket-threads-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -574,7 +574,7 @@ function SlackTicketThreadTable({ threads }: { threads: SlackTicketThread[] }) {
 
 function SlackOutboxTable({ items }: { items: SlackOutboxItem[] }) {
   return (
-    <ScrollPanel size="normal" className="border bg-background/35">
+    <ScrollPanel size="normal" className="border bg-background/35" data-testid="slack-outbox-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -984,7 +984,7 @@ function QueuesWorkersView({
 
 function WorkerHealthTable({ workers }: { workers: WorkerHealth[] }) {
   return (
-    <ScrollPanel size="normal" className="border bg-background/35">
+    <ScrollPanel size="normal" className="border bg-background/35" data-testid="worker-health-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -1121,7 +1121,7 @@ function ApplicationTable({
   if (loading) return <Skeleton className="h-32 w-full" />;
 
   return (
-    <ScrollPanel size="normal" className="border bg-background/35">
+    <ScrollPanel size="normal" className="border bg-background/35" data-testid="applications-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -1167,7 +1167,7 @@ function JobTable({
   if (loading) return <Skeleton className="h-36 w-full" />;
 
   return (
-    <ScrollPanel size="large" className="border bg-background/35">
+    <ScrollPanel size="large" className="border bg-background/35" data-testid="jobs-scroll">
       <Table>
         <TableHeader>
           <TableRow>
@@ -1230,7 +1230,7 @@ function BotsView({
         </CardHeader>
         <CardContent className="min-h-0">
           {agents.length ? (
-            <ScrollPanel size="large" className="pr-1">
+            <ScrollPanel size="large" className="pr-1" data-testid="bots-scroll">
               <div className="flex flex-col gap-2">
                 {agents.map((agent) => {
                   const matchingQueue = jobs.filter((job) => isQueueStatus(job.status) && botCanRun(agent, job, appById.get(job.application_id))).length;

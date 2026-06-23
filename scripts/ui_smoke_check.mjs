@@ -386,9 +386,45 @@ async function runChecks() {
     assert(flowTraceState.body.includes("Slack & Writeback"), "Flow Trace should render notification/writeback state");
   }
 
+  await clickByText("Queues & Workers");
+  const queuesWorkersState = await evaluate(`(() => {
+    const scrollState = (selector) => {
+      const element = document.querySelector(selector);
+      const style = element ? getComputedStyle(element) : null;
+      return {
+        exists: Boolean(element),
+        overflowY: style?.overflowY || "",
+        maxHeight: style?.maxHeight || "",
+      };
+    };
+    return {
+      selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+      workerHealthScroll: scrollState('[data-testid="worker-health-scroll"]'),
+    };
+  })()`);
+  const queuesWorkersScreenshot = await screenshot("aap-ui-queues-workers.png");
+  assert(queuesWorkersState.selectedTab === "Queues & Workers", "Queues & Workers tab should be selected");
+  assertBoundedScrollPanel(queuesWorkersState.workerHealthScroll, "Worker Health");
+
   await clickByText("Slack");
   await navigate();
+  await waitForText("Slack Surface");
   const slackState = await evaluate(`(() => ({
+    slackAccessRequestsScroll: (() => {
+      const element = document.querySelector('[data-testid="slack-access-requests-scroll"]');
+      const style = element ? getComputedStyle(element) : null;
+      return { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" };
+    })(),
+    slackOutboxScroll: (() => {
+      const element = document.querySelector('[data-testid="slack-outbox-scroll"]');
+      const style = element ? getComputedStyle(element) : null;
+      return { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" };
+    })(),
+    slackTicketThreadsScroll: (() => {
+      const element = document.querySelector('[data-testid="slack-ticket-threads-scroll"]');
+      const style = element ? getComputedStyle(element) : null;
+      return { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" };
+    })(),
     selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
     body: document.body.innerText,
     activeTabStorage: localStorage.getItem("aap.dashboard.activeTab"),
@@ -397,27 +433,52 @@ async function runChecks() {
   assert(slackState.selectedTab === "Slack", "Slack tab should persist after reload");
   assert(slackState.activeTabStorage === '"slack"', "Slack active tab should be stored in localStorage");
   assert(!/\bjob_queued\b/.test(slackState.body) || /\bcompleted\b/.test(slackState.body), "Slack requests should not be stuck only at job_queued");
+  assertBoundedScrollPanel(slackState.slackAccessRequestsScroll, "Slack Access Requests");
+  assertBoundedScrollPanel(slackState.slackOutboxScroll, "Slack Outbox");
+  assertBoundedScrollPanel(slackState.slackTicketThreadsScroll, "Slack Ticket Threads");
 
   await clickByText("Applications");
-  const applicationsState = await evaluate("document.body.innerText");
+  const applicationsState = await evaluate(`(() => {
+    const element = document.querySelector('[data-testid="applications-scroll"]');
+    const style = element ? getComputedStyle(element) : null;
+    return {
+      body: document.body.innerText,
+      applicationsScroll: { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" },
+    };
+  })()`);
   const applicationsScreenshot = await screenshot("aap-ui-applications.png");
-  assert(!applicationsState.includes("Legacy Desktop App"), "Legacy Desktop App should not appear in active applications");
-  assert(applicationsState.includes("Payroll Management App"), "Payroll Management App should appear");
+  assert(!applicationsState.body.includes("Legacy Desktop App"), "Legacy Desktop App should not appear in active applications");
+  assert(applicationsState.body.includes("Payroll Management App"), "Payroll Management App should appear");
+  assertBoundedScrollPanel(applicationsState.applicationsScroll, "Applications");
 
   await clickByText("Jobs");
   const jobsState = await evaluate(`(() => ({
     body: document.body.innerText,
     rows: Array.from(document.querySelectorAll('[data-testid="job-row"]')).map((row) => row.innerText),
+    jobsScroll: (() => {
+      const element = document.querySelector('[data-testid="jobs-scroll"]');
+      const style = element ? getComputedStyle(element) : null;
+      return { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" };
+    })(),
   }))()`);
   const jobsScreenshot = await screenshot("aap-ui-jobs.png");
   assert(jobsState.rows.length === expectedVisibleJobs, "Jobs table should hide disabled-app jobs");
   assert(!jobsState.body.includes("Finance Auditor"), "Jobs table should not show stale legacy desktop jobs");
+  assertBoundedScrollPanel(jobsState.jobsScroll, "Jobs");
 
   await clickByText("Bots");
-  const botsState = await evaluate("document.body.innerText");
+  const botsState = await evaluate(`(() => {
+    const element = document.querySelector('[data-testid="bots-scroll"]');
+    const style = element ? getComputedStyle(element) : null;
+    return {
+      body: document.body.innerText,
+      botsScroll: { exists: Boolean(element), overflowY: style?.overflowY || "", maxHeight: style?.maxHeight || "" },
+    };
+  })()`);
   const botsScreenshot = await screenshot("aap-ui-bots.png");
-  assert(!botsState.includes("mainframe-bot-smoke"), "stale mainframe smoke bots should not appear");
-  assert(!botsState.includes("win11-qemu-desktop-01"), "old sidecar/agent row should not appear as a bot");
+  assert(!botsState.body.includes("mainframe-bot-smoke"), "stale mainframe smoke bots should not appear");
+  assert(!botsState.body.includes("win11-qemu-desktop-01"), "old sidecar/agent row should not appear as a bot");
+  assertBoundedScrollPanel(botsState.botsScroll, "Bots");
 
   ws.close();
   return {
@@ -427,6 +488,7 @@ async function runChecks() {
       allServiceNow: allServiceNowScreenshot,
       parseFailedTimeline: parseFailedTimelineScreenshot,
       flowTrace: flowTraceScreenshot,
+      queuesWorkers: queuesWorkersScreenshot,
       slackPersisted: slackScreenshot,
       applications: applicationsScreenshot,
       jobs: jobsScreenshot,
@@ -440,6 +502,12 @@ async function runChecks() {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function assertBoundedScrollPanel(panel, label) {
+  assert(panel?.exists, `${label} should render in a bounded scroll panel`);
+  assert(panel.overflowY === "auto", `${label} scroll panel should own vertical overflow`);
+  assert(panel.maxHeight && panel.maxHeight !== "none", `${label} scroll panel should have a maximum height`);
 }
 
 async function fetchJson(pathName) {
