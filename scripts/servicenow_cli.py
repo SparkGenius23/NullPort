@@ -38,6 +38,19 @@ import requests
 
 DEFAULT_QUERY = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
 DEFAULT_FIELDS = "number,sys_id,short_description,state,active,sys_created_on"
+DEFAULT_LOCAL_BACKEND_URL = "http://127.0.0.1:8000/api/v1"
+DEFAULT_WINDOWS_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
+DEFAULT_WINDOWS_AGENT_NAME = "payroll-bot-01"
+DEFAULT_WINDOWS_AGENT_HOSTNAME = "win-vm-01"
+DEFAULT_WINDOWS_SHARE_ROOT = "Z:\\"
+DEFAULT_WINDOWS_AGENT_CAPABILITIES = ["desktop_fla_ui"]
+DEFAULT_WINDOWS_AGENT_APP_KEYS = ["payroll_management"]
+DEFAULT_WINDOWS_AGENT_RECIPE_KEYS = [
+    "standard_grant_role",
+    "standard_remove_role",
+    "elevated_grant_payroll_admin_confirm",
+    "disable_account_confirm",
+]
 PAYROLL_DEMO_QUERY = "short_descriptionLIKEIAM POC^short_descriptionLIKEapp=payroll_management^ORDERBYDESCsys_created_on"
 MAINFRAME_DEMO_QUERY = "short_descriptionLIKEIAM POC^short_descriptionLIKEapp=mainframe_racf_demo^ORDERBYDESCsys_created_on"
 PAYROLL_DEMO_FIELDS = "number,sys_id,short_description,state,active,sys_created_on"
@@ -527,6 +540,101 @@ def build_client(args: argparse.Namespace) -> ServiceNowClient:
     return ServiceNowClient(instance or "", username, password, args.timeout)
 
 
+def normalize_backend_url(value: str) -> str:
+    value = value.strip().rstrip("/")
+    if not value:
+        raise ServiceNowCliError("backend URL cannot be empty")
+    if not value.startswith(("http://", "https://")):
+        value = f"http://{value}"
+    parsed = urlparse(value)
+    if not parsed.netloc:
+        raise ServiceNowCliError(f"invalid backend URL: {value!r}")
+    if not parsed.path.rstrip("/").endswith("/api/v1"):
+        value = f"{value}/api/v1"
+    return value.rstrip("/")
+
+
+def powershell_quote(value: str) -> str:
+    return '"' + value.replace("`", "``").replace('"', '`"') + '"'
+
+
+def windows_join(root: str, child: str) -> str:
+    root = root.rstrip("\\/")
+    child = child.lstrip("\\/")
+    return f"{root}\\{child}"
+
+
+def build_windows_agent_command(
+    *,
+    token: str,
+    windows_backend_url: str,
+    share_root: str,
+    continuous: bool,
+) -> str:
+    script_path = windows_join(
+        share_root,
+        "access-automation-platform\\scripts\\windows\\run-desktop-mvp.ps1",
+    )
+    lines = [
+        f"powershell -ExecutionPolicy Bypass -File {powershell_quote(script_path)} `",
+        f"  -AgentToken {powershell_quote(token)} `",
+        f"  -BackendUrl {powershell_quote(windows_backend_url)} `",
+        f"  -ShareRoot {powershell_quote(share_root)}",
+    ]
+    if continuous:
+        lines[-1] = f"{lines[-1]} `"
+        lines.append("  -Continuous")
+    return "\n".join(lines)
+
+
+def issue_agent_command_token(args: argparse.Namespace) -> dict[str, Any]:
+    load_default_env(args)
+    backend_url = normalize_backend_url(
+        args.backend_url
+        or os.environ.get("AAP_BACKEND_URL")
+        or os.environ.get("BACKEND_URL")
+        or DEFAULT_LOCAL_BACKEND_URL
+    )
+    windows_backend_url = normalize_backend_url(args.windows_backend_url)
+    capabilities = args.capability or DEFAULT_WINDOWS_AGENT_CAPABILITIES
+    app_keys = args.app_key or DEFAULT_WINDOWS_AGENT_APP_KEYS
+    recipe_keys = args.recipe_key or DEFAULT_WINDOWS_AGENT_RECIPE_KEYS
+    payload = {
+        "name": args.agent_name,
+        "hostname": args.hostname,
+        "os": args.os_name,
+        "version": args.version,
+        "capabilities": capabilities,
+        "supported_app_keys": app_keys,
+        "supported_recipe_keys": recipe_keys,
+    }
+    response = requests.post(
+        f"{backend_url}/agents/ensure-token",
+        json=payload,
+        timeout=args.timeout,
+    )
+    if response.status_code >= 400:
+        raise ServiceNowCliError(
+            f"backend token request failed: HTTP {response.status_code} {response.text}"
+        )
+    body = response.json()
+    token = body["token"]
+    command = build_windows_agent_command(
+        token=token,
+        windows_backend_url=windows_backend_url,
+        share_root=args.share_root,
+        continuous=not args.once,
+    )
+    return {
+        "backend_url": backend_url,
+        "windows_backend_url": windows_backend_url,
+        "share_root": args.share_root,
+        "agent": body["agent"],
+        "token": token,
+        "command": command,
+    }
+
+
 def print_record_summary(records: list[dict[str, Any]]) -> None:
     if not records:
         print("No records found.")
@@ -539,6 +647,24 @@ def print_record_summary(records: list[dict[str, Any]]) -> None:
             f"active={rec.get('active', '')}  "
             f"{rec.get('short_description', '')}"
         )
+
+
+def cmd_windows_agent_command(args: argparse.Namespace) -> None:
+    result = issue_agent_command_token(args)
+    if args.json:
+        print(compact_json(result))
+        return
+
+    agent = result["agent"]
+    print(f"Agent: {agent['name']} ({agent['id']})")
+    print(f"Backend API used for token: {result['backend_url']}")
+    print(f"Windows backend URL in command: {result['windows_backend_url']}")
+    print()
+    print("Token:")
+    print(result["token"])
+    print()
+    print("PowerShell:")
+    print(result["command"])
 
 
 def cmd_ping(client: ServiceNowClient, args: argparse.Namespace) -> None:
@@ -1085,6 +1211,31 @@ def build_parser() -> argparse.ArgumentParser:
     suggest_mainframe.add_argument("--data-file", help="Override mainframe-users.seed.csv path")
     suggest_mainframe.add_argument("--json", action="store_true")
     suggest_mainframe.set_defaults(func=cmd_suggest_mainframe_tickets, no_client=True)
+
+    windows_agent = sub.add_parser(
+        "windows-agent-command",
+        help="Create or rotate a Windows bot token and print the PowerShell run command",
+    )
+    windows_agent.add_argument(
+        "--backend-url",
+        help=f"Backend API URL to call from this machine; defaults to AAP_BACKEND_URL or {DEFAULT_LOCAL_BACKEND_URL}",
+    )
+    windows_agent.add_argument(
+        "--windows-backend-url",
+        default=DEFAULT_WINDOWS_BACKEND_URL,
+        help="Backend API URL that the Windows VM should use in the printed command",
+    )
+    windows_agent.add_argument("--share-root", default=DEFAULT_WINDOWS_SHARE_ROOT)
+    windows_agent.add_argument("--agent-name", default=DEFAULT_WINDOWS_AGENT_NAME)
+    windows_agent.add_argument("--hostname", default=DEFAULT_WINDOWS_AGENT_HOSTNAME)
+    windows_agent.add_argument("--os", dest="os_name", default="windows")
+    windows_agent.add_argument("--version", default="0.1.0")
+    windows_agent.add_argument("--capability", action="append", help="Supported runtime capability; repeatable")
+    windows_agent.add_argument("--app-key", action="append", help="Supported app key; repeatable")
+    windows_agent.add_argument("--recipe-key", action="append", help="Supported recipe key; repeatable")
+    windows_agent.add_argument("--once", action="store_true", help="Print command without -Continuous")
+    windows_agent.add_argument("--json", action="store_true")
+    windows_agent.set_defaults(func=cmd_windows_agent_command, no_client=True)
 
     payroll = sub.add_parser("create-payroll-ticket", help="Create an IAM POC payroll incident with a request workbook from demo data")
     payroll.add_argument(

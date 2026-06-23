@@ -35,6 +35,41 @@ async def register_agent(session: AsyncSession, data: AgentRegister) -> tuple[Au
     return agent, token
 
 
+async def ensure_agent_token(session: AsyncSession, data: AgentRegister) -> tuple[AutomationAgent, str]:
+    result = await session.execute(select(AutomationAgent).where(AutomationAgent.name == data.name))
+    agent = result.scalar_one_or_none()
+    token = issue_agent_token()
+
+    if not agent:
+        agent = AutomationAgent(
+            name=data.name,
+            hostname=data.hostname,
+            os=data.os,
+            version=data.version,
+            capabilities=sorted(set(data.capabilities)),
+            supported_app_keys=sorted(set(data.supported_app_keys)),
+            supported_recipe_keys=sorted(set(data.supported_recipe_keys)),
+            token_hash=hash_token(token),
+            status=AgentStatus.ONLINE.value,
+            last_seen_at=utcnow(),
+        )
+        session.add(agent)
+    else:
+        agent.hostname = data.hostname
+        agent.os = data.os
+        agent.version = data.version
+        agent.capabilities = sorted(set(data.capabilities))
+        agent.supported_app_keys = sorted(set(data.supported_app_keys))
+        agent.supported_recipe_keys = sorted(set(data.supported_recipe_keys))
+        agent.token_hash = hash_token(token)
+        agent.status = AgentStatus.ONLINE.value
+        agent.last_seen_at = utcnow()
+
+    await session.commit()
+    await session.refresh(agent)
+    return agent, token
+
+
 async def authenticate_agent(session: AsyncSession, token: str) -> AutomationAgent:
     result = await session.execute(
         select(AutomationAgent).where(AutomationAgent.token_hash == hash_token(token))

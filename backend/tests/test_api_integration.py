@@ -203,6 +203,10 @@ def test_remove_technical_error_escalates_without_retry():
     anyio.run(_remove_technical_error_escalates_without_retry)
 
 
+def test_agent_ensure_token_rotates_existing_bot():
+    anyio.run(_agent_ensure_token_rotates_existing_bot)
+
+
 def test_bot_claim_filters_supported_apps_and_recipes():
     anyio.run(_bot_claim_filters_supported_apps_and_recipes)
 
@@ -213,6 +217,53 @@ def test_mainframe_bot_claims_mainframe_recipe_only():
 
 def test_agent_with_active_job_does_not_claim_another_job():
     anyio.run(_agent_with_active_job_does_not_claim_another_job)
+
+
+async def _agent_ensure_token_rotates_existing_bot():
+    async with app_client() as client:
+        payload = {
+            "name": "payroll-bot-01",
+            "hostname": "win-vm-01",
+            "os": "windows",
+            "version": "0.1.0",
+            "capabilities": ["desktop_fla_ui"],
+            "supported_app_keys": ["payroll_management"],
+            "supported_recipe_keys": ["standard_grant_role"],
+        }
+        first_response = await client.post("/api/v1/agents/ensure-token", json=payload)
+        assert first_response.status_code == 200
+        first_token = first_response.json()["token"]
+
+        heartbeat = await client.post(
+            "/api/v1/agent/heartbeat",
+            json={"status": "online"},
+            headers={"X-Agent-Token": first_token},
+        )
+        assert heartbeat.status_code == 200
+
+        second_response = await client.post(
+            "/api/v1/agents/ensure-token",
+            json=payload | {"supported_recipe_keys": ["standard_grant_role", "standard_remove_role"]},
+        )
+        assert second_response.status_code == 200
+        second_body = second_response.json()
+        second_token = second_body["token"]
+        assert second_token != first_token
+        assert second_body["agent"]["supported_recipe_keys"] == ["standard_grant_role", "standard_remove_role"]
+
+        old_heartbeat = await client.post(
+            "/api/v1/agent/heartbeat",
+            json={"status": "online"},
+            headers={"X-Agent-Token": first_token},
+        )
+        assert old_heartbeat.status_code == 401
+
+        new_heartbeat = await client.post(
+            "/api/v1/agent/heartbeat",
+            json={"status": "online"},
+            headers={"X-Agent-Token": second_token},
+        )
+        assert new_heartbeat.status_code == 200
 
 
 async def _bot_claim_filters_supported_apps_and_recipes():

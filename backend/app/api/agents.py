@@ -15,6 +15,12 @@ async def register_agent(data: AgentRegister, session: SessionDep):
     return {"agent": agent, "token": token}
 
 
+@router.post("/agents/ensure-token", response_model=AgentRegisterResponse)
+async def ensure_agent_token(data: AgentRegister, session: SessionDep):
+    agent, token = await service.ensure_agent_token(session, data)
+    return {"agent": agent, "token": token}
+
+
 @router.get("/agents", response_model=list[AgentRead])
 async def list_agents(session: SessionDep):
     return await service.list_agents(session)
@@ -23,4 +29,3 @@ async def list_agents(session: SessionDep):
 @router.post("/agent/heartbeat", response_model=AgentRead)
 async def heartbeat_agent(data: AgentHeartbeat, session: SessionDep, agent: AgentDep):
     return await service.heartbeat_agent(session, agent, data)
-

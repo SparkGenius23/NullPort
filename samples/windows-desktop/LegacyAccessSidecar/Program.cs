@@ -150,7 +150,8 @@ internal sealed class LegacyAccessDriver
         LoginIfNeeded(window);
         if (request.Operation == "login")
         {
-            return DesktopOperationResponse.Success("logged in", raw: Snapshot(window));
+            NavigateToList(window);
+            return DesktopOperationResponse.Success("logged in", raw: ListSnapshot(window));
         }
         if (request.Operation == "open_employee_list")
         {
@@ -160,7 +161,7 @@ internal sealed class LegacyAccessDriver
                 "employee list open",
                 evidencePath: evidence,
                 evidencePaths: new[] { evidence },
-                raw: Snapshot(window));
+                raw: ListSnapshot(window));
         }
 
         Search(window, request.EmployeeId);
@@ -556,6 +557,16 @@ internal sealed class LegacyAccessDriver
             ["roles"] = Roles(window),
             ["activity_log"] = ActivityLog(window),
             ["message"] = Status(window),
+        };
+    }
+
+    private static Dictionary<string, object?> ListSnapshot(Window window)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["employee_list_visible"] = window.FindFirstDescendant(cf => cf.ByAutomationId("txtEmployeeSearch")) is not null,
+            ["message"] = Status(window),
+            ["activity_log"] = ActivityLog(window),
         };
     }
 
