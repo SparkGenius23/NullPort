@@ -11,6 +11,9 @@ Core docs:
 - [Slack Integration Plan](SLACK_INTEGRATION_PLAN.md): live feed, `/aap`
   commands, structured Slack intake, ServiceNow handoff, and implementation
   slices.
+- [Productization Roadmap](PRODUCTIZATION_ROADMAP.md): agreed vertical slices
+  for Worker services, Flow Trace, dashboard redesign, Slack UX, mainframe
+  polish, and production hardening.
 - [Windows Agent Next Phase Plan](WINDOWS_AGENT_NEXT_PHASE_PLAN.md): exact next
   phase for the Windows VM, .NET installation, FlaUI sidecar, and agent loop.
 

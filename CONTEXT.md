@@ -5,6 +5,83 @@ access changes in non-connected applications.
 
 ## Language
 
+**Target Application**:
+A non-connected system where access is changed by a Bot after the work is
+approved and represented as an Automation Job.
+_Avoid_: Runtime, ServiceNow, Slack
+
+**Mainframe Group Access**:
+The product-facing Target Application for mainframe group grant and revoke
+demonstrations. Internal implementation may use TK4/RAKF demo mechanics, but
+the user-facing access concept is group membership.
+_Avoid_: Mainframe RACF Demo as user-facing name
+
+**Runtime**:
+The environment where a Bot operates a Target Application, such as a Windows
+desktop session or a mainframe terminal session.
+_Avoid_: Application, queue
+
+**Bot**:
+A registered runtime executor that claims Automation Jobs and performs Recipes
+against Target Applications from its Runtime.
+_Avoid_: Worker, Slack bot
+
+**Agent**:
+The technical/runtime identity of a Bot when discussing registration,
+heartbeats, job claims, and API contracts. Use Bot for product-facing language.
+_Avoid_: Worker
+
+**Worker**:
+A backend background process that moves records through integration flows such
+as intake, writeback, or notification delivery. A Worker does not operate a
+Target Application.
+_Avoid_: Bot, Agent
+
+**Worker Health**:
+The observable liveness and recent activity of a Worker, including last
+heartbeat, last run, last result, and last error.
+Shared statuses are `starting`, `online`, `idle`, `running`, `missing_config`,
+`degraded`, `failed`, `offline`, and `disabled`.
+_Avoid_: Queue count only
+
+**Safe Operational Control**:
+A limited dashboard action that nudges an automatic process, such as running
+intake or writeback now. It does not delete records, force-claim jobs, restart
+processes, or bypass approval and audit boundaries.
+_Avoid_: Destructive admin action, manual execution path
+
+**Queue**:
+A logical backlog of platform work with status, ownership, and retry state.
+Queue does not imply a dedicated container, broker, or physical queue service.
+_Avoid_: Worker, container
+
+**Recipe**:
+A deterministic automation path for one supported action on one Target
+Application, such as granting a role or revoking a group.
+_Avoid_: Policy, approval, free-form script
+
+**Identity Profile**:
+Read-only person context shown by a Target Application, such as name, email,
+department, manager, or employee id. Bots do not change Identity Profile fields.
+_Avoid_: Editable employee details
+
+**Access Change**:
+A modification to access-related state in a Target Application, such as adding a
+role, removing a group, or disabling an account.
+_Avoid_: HR update, profile edit
+
+**Evidence**:
+Artifacts captured by a Bot to prove what it saw or changed while executing an
+Automation Job. Every terminal job outcome should have evidence when the Runtime
+can capture it, including no-change outcomes such as already present or already
+absent.
+_Avoid_: Optional screenshot, raw log only
+
+**Flow Trace**:
+An end-to-end view of one access request from origin through intake, Automation
+Jobs, Bot execution, Evidence, writeback, and notifications.
+_Avoid_: Raw ticket detail, job-only log
+
 **Slack Access Request**:
 A pre-ticket access request captured from Slack and waiting for the requester to
 confirm the parsed intent before a system-of-record ticket is created.
@@ -117,7 +194,10 @@ _Avoid_: Natural-language interpretation
 **Supported Automation Option**:
 An application/action/entitlement combination that the platform is willing to
 accept from Slack because a known recipe can execute it.
-_Avoid_: Free-form app request, unsupported recipe request
+It should be presented with user-facing Application, Action, and Access labels;
+internal recipe keys, runtime types, capabilities, and target bots are routing
+metadata.
+_Avoid_: Free-form app request, unsupported recipe request, raw recipe picker
 
 **Confirmation Preview**:
 The Slack message shown before ticket creation that explains the parsed access
