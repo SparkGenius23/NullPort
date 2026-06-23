@@ -243,6 +243,21 @@ async function runChecks() {
     return outputPath;
   }
 
+  async function visibleScrollPanels() {
+    return evaluate(`(() => Array.from(document.querySelectorAll('[data-scroll-panel="true"]'))
+      .map((element, index) => {
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return {
+          label: element.getAttribute("data-testid") || element.closest("[data-slot='card']")?.querySelector("[data-slot='card-title']")?.textContent?.trim() || ("scroll-panel-" + index),
+          visible: rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden",
+          overflowY: style.overflowY || "",
+          maxHeight: style.maxHeight || "",
+        };
+      })
+      .filter((panel) => panel.visible))()`);
+  }
+
   await navigate();
   await evaluate("localStorage.clear()");
   await navigate();
@@ -276,6 +291,7 @@ async function runChecks() {
     };
   })()`);
   const activeServiceNowScreenshot = await screenshot("aap-ui-servicenow-incoming.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "ServiceNow");
   assert(activeServiceNow.selectedTab === "ServiceNow", "ServiceNow should be the default selected tab");
   assert(activeServiceNow.rows.length === expectedIncomingTickets, "Incoming ServiceNow table should render one row per incoming ticket");
   assert(!activeServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "Incoming ServiceNow table should hide closed/escalated/parse_failed rows");
@@ -307,6 +323,7 @@ async function runChecks() {
     };
   })()`);
   const allServiceNowScreenshot = await screenshot("aap-ui-servicenow-all.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "ServiceNow All");
   assert(allServiceNow.queueFilter?.mode === "all", "All ServiceNow filter should persist all mode");
   assert(allServiceNow.rows.length === serviceNowTickets.length, "All ServiceNow table should render one row per synced ticket");
   assert(allServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "All ServiceNow table should show terminal statuses");
@@ -345,6 +362,7 @@ async function runChecks() {
       repeatCounts: Array.from(document.querySelectorAll('[data-testid="timeline-repeat-count"]')).map((item) => item.textContent || ""),
     }))()`);
     parseFailedTimelineScreenshot = await screenshot("aap-ui-servicenow-parse-failed-timeline.png");
+    assertAllScrollPanelsBounded(await visibleScrollPanels(), "ServiceNow parse-failed trace");
     assert(parseFailedTimeline.rows.length < parseFailedEvents.length, "Repeated parse-failed timeline events should be compacted");
     assert(parseFailedTimeline.repeatCounts.includes(`x${expectedRepeatedTimelineCount}`), "Compacted timeline should expose repeated event count");
   }
@@ -379,6 +397,7 @@ async function runChecks() {
       };
     })()`);
     flowTraceScreenshot = await screenshot("aap-ui-flow-trace.png");
+    assertAllScrollPanelsBounded(await visibleScrollPanels(), "Flow Trace");
     assert(flowTraceState.selectedTab === "Flow Trace", "Flow Trace tab should be selected");
     assert(flowTraceState.activeLookup.includes(latestTicket.number), "Flow Trace should default to the latest ticket");
     assert(flowTraceState.body.includes(latestTicket.number), "Flow Trace should render latest ticket number");
@@ -407,6 +426,7 @@ async function runChecks() {
     };
   })()`);
   const queuesWorkersScreenshot = await screenshot("aap-ui-queues-workers.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Queues & Workers");
   assert(queuesWorkersState.selectedTab === "Queues & Workers", "Queues & Workers tab should be selected");
   assertBoundedScrollPanel(queuesWorkersState.workerHealthScroll, "Worker Health");
 
@@ -434,6 +454,7 @@ async function runChecks() {
     activeTabStorage: localStorage.getItem("aap.dashboard.activeTab"),
   }))()`);
   const slackScreenshot = await screenshot("aap-ui-slack-persisted.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Slack");
   assert(slackState.selectedTab === "Slack", "Slack tab should persist after reload");
   assert(slackState.activeTabStorage === '"slack"', "Slack active tab should be stored in localStorage");
   assert(!/\bjob_queued\b/.test(slackState.body) || /\bcompleted\b/.test(slackState.body), "Slack requests should not be stuck only at job_queued");
@@ -451,6 +472,7 @@ async function runChecks() {
     };
   })()`);
   const applicationsScreenshot = await screenshot("aap-ui-applications.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Applications");
   assert(!applicationsState.body.includes("Legacy Desktop App"), "Legacy Desktop App should not appear in active applications");
   assert(applicationsState.body.includes("Payroll Management App"), "Payroll Management App should appear");
   assertBoundedScrollPanel(applicationsState.applicationsScroll, "Applications");
@@ -466,6 +488,7 @@ async function runChecks() {
     })(),
   }))()`);
   const jobsScreenshot = await screenshot("aap-ui-jobs.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Jobs");
   assert(jobsState.rows.length === expectedVisibleJobs, "Jobs table should hide disabled-app jobs");
   assert(!jobsState.body.includes("Finance Auditor"), "Jobs table should not show stale legacy desktop jobs");
   assertBoundedScrollPanel(jobsState.jobsScroll, "Jobs");
@@ -480,6 +503,7 @@ async function runChecks() {
     };
   })()`);
   const botsScreenshot = await screenshot("aap-ui-bots.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Bots");
   assert(!botsState.body.includes("mainframe-bot-smoke"), "stale mainframe smoke bots should not appear");
   assert(!botsState.body.includes("win11-qemu-desktop-01"), "old sidecar/agent row should not appear as a bot");
   assertBoundedScrollPanel(botsState.botsScroll, "Bots");
@@ -508,6 +532,7 @@ async function runChecks() {
     };
   })()`);
   const mobileServiceNowScreenshot = await screenshot("aap-ui-mobile-servicenow.png");
+  assertAllScrollPanelsBounded(await visibleScrollPanels(), "Mobile ServiceNow");
   assert(mobileServiceNowState.selectedTab === "ServiceNow", "Mobile ServiceNow tab should be selected");
   assertBoundedScrollPanel(mobileServiceNowState.queueScroll, "Mobile ServiceNow Queue");
   assertNoDocumentHorizontalOverflow(mobileServiceNowState.layout, "Mobile ServiceNow");
@@ -537,6 +562,7 @@ async function runChecks() {
       };
     })()`);
     mobileFlowTraceScreenshot = await screenshot("aap-ui-mobile-flow-trace.png");
+    assertAllScrollPanelsBounded(await visibleScrollPanels(), "Mobile Flow Trace");
     assert(mobileFlowTraceState.selectedTab === "Flow Trace", "Mobile Flow Trace tab should be selected");
     assert(mobileFlowTraceState.timelineRows === latestTrace.timeline.length, "Mobile Flow Trace should render the backend-owned timeline");
     assertBoundedScrollPanel(mobileFlowTraceState.requestJourneyScroll, "Mobile Flow Trace Request Journey");
@@ -573,6 +599,20 @@ function assertBoundedScrollPanel(panel, label) {
   assert(panel?.exists, `${label} should render in a bounded scroll panel`);
   assert(panel.overflowY === "auto", `${label} scroll panel should own vertical overflow`);
   assert(panel.maxHeight && panel.maxHeight !== "none", `${label} scroll panel should have a maximum height`);
+}
+
+function assertAllScrollPanelsBounded(panels, pageLabel) {
+  assert(Array.isArray(panels) && panels.length > 0, `${pageLabel} should render at least one visible scroll panel`);
+  for (const panel of panels) {
+    assert(
+      panel.overflowY === "auto",
+      `${pageLabel} scroll panel "${panel.label}" should own vertical overflow; saw ${panel.overflowY || "empty"}`,
+    );
+    assert(
+      panel.maxHeight && panel.maxHeight !== "none",
+      `${pageLabel} scroll panel "${panel.label}" should have a maximum height`,
+    );
+  }
 }
 
 function assertNoDocumentHorizontalOverflow(layout, label) {
