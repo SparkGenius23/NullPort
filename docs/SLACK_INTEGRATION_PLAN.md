@@ -129,6 +129,8 @@ Rules:
   `account`.
 - Optional columns are `email` and `target_bot`.
 
+Template: [slack-access-request-template.csv](examples/slack-access-request-template.csv).
+
 Slack confirmation means "the parsed request is correct; create the ServiceNow
 ticket." It is not business approval and does not run automation directly.
 

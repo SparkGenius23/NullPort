@@ -395,7 +395,8 @@ payroll_management,E1010,disable,account,Termination request
 
 Optional columns are `email` and `target_bot`. Slack always shows a confirmation
 preview before creating the ServiceNow ticket; Slack does not create jobs
-directly.
+directly. A CSV template that opens cleanly in Excel is available at
+[docs/examples/slack-access-request-template.csv](docs/examples/slack-access-request-template.csv).
 
 ## API Highlights
 
