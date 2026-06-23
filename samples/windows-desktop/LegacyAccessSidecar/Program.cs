@@ -3,6 +3,8 @@ using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Capturing;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -131,6 +133,15 @@ internal sealed record DesktopOperationResponse(
 
 internal sealed class LegacyAccessDriver
 {
+    private static readonly string[] AvailableRoles =
+    {
+        "Payroll Viewer",
+        "Payroll Processor",
+        "Payroll Approver",
+        "Payroll Auditor",
+        "Payroll Admin",
+    };
+
     private readonly SidecarOptions _options;
 
     public LegacyAccessDriver(SidecarOptions options)
@@ -295,17 +306,19 @@ internal sealed class LegacyAccessDriver
     {
         NavigateToDetail(window);
         var before = CaptureEvidence(window, request, "details-before");
+        var currentRoles = Roles(window);
         NavigateToEdit(window);
         var edit = CaptureEvidence(window, request, "edit-access");
-        SelectCombo(window, "cmbGrantRole", request.Role);
+        SelectGrantRole(window, currentRoles, request.Role);
         Button(window, "btnGrantRole").Invoke();
         var stagedStatus = Status(window);
         if (IsTerminalUiStatus(stagedStatus))
         {
             return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
         }
+        AssertReviewRole(window, request.Role);
         var review = CaptureEvidence(window, request, "review-change");
-        InvokeSaveAndConfirmIfDialog(application, automation, window);
+        InvokeSaveAndConfirmIfDialog(window, ExpectsElevatedConfirmation(request));
         var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
         NavigateToDetail(window);
@@ -329,15 +342,17 @@ internal sealed class LegacyAccessDriver
     {
         NavigateToDetail(window);
         var before = CaptureEvidence(window, request, "details-before");
+        var currentRoles = Roles(window);
         NavigateToEdit(window);
         var edit = CaptureEvidence(window, request, "edit-access");
-        SelectCombo(window, "cmbRemoveRole", request.Role);
+        SelectRemoveRole(window, currentRoles, request.Role);
         Button(window, "btnRemoveRole").Invoke();
         var stagedStatus = Status(window);
         if (IsTerminalUiStatus(stagedStatus))
         {
             return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
         }
+        AssertReviewRole(window, request.Role);
         var review = CaptureEvidence(window, request, "review-change");
         Button(window, "btnSaveAccessChange").Invoke();
         var final = CaptureEvidence(window, request, "save-confirmation");
@@ -372,7 +387,7 @@ internal sealed class LegacyAccessDriver
             return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
         }
         var review = CaptureEvidence(window, request, "review-change");
-        InvokeSaveAndConfirmIfDialog(application, automation, window);
+        InvokeSaveAndConfirmIfDialog(window, expectsConfirmation: true);
         var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
         NavigateToDetail(window);
@@ -391,7 +406,7 @@ internal sealed class LegacyAccessDriver
 
     private DesktopOperationResponse ConfirmOnly(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
-        InvokeSaveAndConfirmIfDialog(application, automation, window);
+        InvokeSaveAndConfirmIfDialog(window, expectsConfirmation: true);
         var evidence = CaptureEvidence(window, request, "confirmation");
         return DesktopOperationResponse.Success("confirmation attempted", evidencePath: evidence, evidencePaths: new[] { evidence });
     }
@@ -482,22 +497,16 @@ internal sealed class LegacyAccessDriver
         }
     }
 
-    private static void ConfirmIfDialog(Application application, UIA3Automation automation)
+    private static void InvokeSaveAndConfirmIfDialog(Window window, bool expectsConfirmation)
     {
-        var dialog = FindConfirmationDialog(application, automation);
-        if (dialog is null)
+        var save = Button(window, "btnSaveAccessChange");
+        if (!expectsConfirmation)
         {
+            save.Invoke();
+            Thread.Sleep(250);
             return;
         }
 
-        TextBox(dialog, "txtConfirmation").Text = "CONFIRM";
-        Button(dialog, "btnConfirm").Invoke();
-        Thread.Sleep(250);
-    }
-
-    private static void InvokeSaveAndConfirmIfDialog(Application application, UIA3Automation automation, Window window)
-    {
-        var save = Button(window, "btnSaveAccessChange");
         Exception? invokeException = null;
         var invokeTask = Task.Run(() =>
         {
@@ -511,11 +520,11 @@ internal sealed class LegacyAccessDriver
             }
         });
 
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-        while (!invokeTask.IsCompleted && DateTimeOffset.UtcNow < deadline)
+        Thread.Sleep(450);
+        if (!invokeTask.IsCompleted)
         {
-            ConfirmIfDialog(application, automation);
-            Thread.Sleep(250);
+            Keyboard.Type("CONFIRM");
+            Keyboard.Press(VirtualKeyShort.RETURN);
         }
 
         if (!invokeTask.Wait(TimeSpan.FromSeconds(15)))
@@ -528,15 +537,29 @@ internal sealed class LegacyAccessDriver
         }
     }
 
+    private static bool ExpectsElevatedConfirmation(DesktopOperationRequest request)
+    {
+        return request.Role.Equals("Payroll Admin", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void DismissStaleConfirmationDialogs(Application application, UIA3Automation automation)
     {
+        Keyboard.Press(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(150);
         var dialog = FindConfirmationDialog(application, automation);
         if (dialog is null)
         {
             return;
         }
 
-        Button(dialog, "btnCancel").Invoke();
+        try
+        {
+            Button(dialog, "btnCancel").Invoke();
+        }
+        catch
+        {
+            Keyboard.Press(VirtualKeyShort.ESCAPE);
+        }
         Thread.Sleep(250);
     }
 
@@ -633,31 +656,59 @@ internal sealed class LegacyAccessDriver
         return Element(window, automationId).AsButton();
     }
 
-    private static void SelectCombo(Window window, string automationId, string value)
+    private static void SelectGrantRole(Window window, IReadOnlyList<string> currentRoles, string role)
+    {
+        var grantable = AvailableRoles
+            .Where(candidate => !currentRoles.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        var index = grantable.FindIndex(candidate => string.Equals(candidate, role, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            throw new InvalidOperationException(
+                $"Grant role '{role}' is not available. Grantable roles: {string.Join(", ", grantable)}");
+        }
+        SelectComboIndex(window, "cmbGrantRole", index);
+    }
+
+    private static void SelectRemoveRole(Window window, IReadOnlyList<string> currentRoles, string role)
+    {
+        var removable = currentRoles
+            .OrderBy(candidate => candidate, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var index = removable.FindIndex(candidate => string.Equals(candidate, role, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            throw new InvalidOperationException(
+                $"Remove role '{role}' is not available. Removable roles: {string.Join(", ", removable)}");
+        }
+        SelectComboIndex(window, "cmbRemoveRole", index);
+    }
+
+    private static void SelectComboIndex(Window window, string automationId, int index)
     {
         var combo = Element(window, automationId).AsComboBox();
-        var requested = value.Trim();
+        combo.Focus();
         combo.Expand();
         Thread.Sleep(120);
-        var items = combo.Items;
-        var item = items.FirstOrDefault(candidate =>
-            string.Equals(candidate.Text, requested, StringComparison.OrdinalIgnoreCase));
-        if (item is null)
+        Keyboard.Press(VirtualKeyShort.HOME);
+        Thread.Sleep(80);
+        for (var i = 0; i < index; i++)
         {
-            combo.Collapse();
-            var available = string.Join(", ", items.Select(candidate => candidate.Text));
-            throw new InvalidOperationException(
-                $"Combo '{automationId}' does not contain exact option '{requested}'. Available: {available}");
+            Keyboard.Press(VirtualKeyShort.DOWN);
+            Thread.Sleep(60);
         }
-
-        item.Select();
-        Thread.Sleep(120);
+        Keyboard.Press(VirtualKeyShort.RETURN);
+        Thread.Sleep(160);
         combo.Collapse();
-        var selected = combo.SelectedItem?.Text ?? combo.Value ?? "";
-        if (!string.Equals(selected, requested, StringComparison.OrdinalIgnoreCase))
+    }
+
+    private static void AssertReviewRole(Window window, string role)
+    {
+        var reviewedRole = Text(window, "txtReviewRole");
+        if (!string.Equals(reviewedRole, role, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                $"Combo '{automationId}' selected '{selected}' instead of requested option '{requested}'.");
+                $"Review staged role '{reviewedRole}' instead of requested role '{role}'.");
         }
     }
 
