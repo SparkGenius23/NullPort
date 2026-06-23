@@ -24,17 +24,23 @@ _Avoid_: Application, queue
 **Bot**:
 A registered runtime executor that claims Automation Jobs and performs Recipes
 against Target Applications from its Runtime.
+Dashboard bot counts should represent live, recently heartbeating automation
+executors only. Stale historical Agent rows, backend Workers, Slack app
+processes, and sidecars are not active Bots.
 _Avoid_: Worker, Slack bot
 
 **Agent**:
 The technical/runtime identity of a Bot when discussing registration,
 heartbeats, job claims, and API contracts. Use Bot for product-facing language.
+Old Agent rows may remain for audit/history, but they should not be presented
+as live Bots unless they are currently heartbeating.
 _Avoid_: Worker
 
 **Worker**:
 A backend background process that moves records through integration flows such
 as intake, writeback, or notification delivery. A Worker does not operate a
 Target Application.
+Workers appear in Worker Health and queue observability, not in Bot inventory.
 _Avoid_: Bot, Agent
 
 **Worker Health**:

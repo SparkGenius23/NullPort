@@ -116,6 +116,9 @@ Docs:
 
 - Use "bot" in user-facing UI and docs.
 - Keep `AutomationAgent` internally unless a migration is explicitly requested.
+- Count/display Bots as live runtime executors only. Backend workers,
+  Slack/socket/outbox processes, sidecars, and stale historical Agent rows are
+  not active Bots in the dashboard.
 - Use "Payroll Management App" for the target desktop app.
 - Use "Windows desktop runtime" in stakeholder docs instead of naming internal
   automation libraries.

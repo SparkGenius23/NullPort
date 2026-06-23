@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.db.models import AutomationJob, ServiceNowTicket, ServiceNowTicketEvent, SlackOutboxItem, SlackTicketThread
+from app.db.models import AutomationJob, ServiceNowTicket, ServiceNowTicketEvent, SlackAccessRequest, SlackOutboxItem, SlackTicketThread
 from app.domain.enums import SlackOutboxOperation, SlackOutboxStatus
 from app.services import slack
 
@@ -35,6 +35,10 @@ def test_slack_outbox_posts_parent_and_updates_thread():
 
 def test_slack_ticket_events_ignore_synced_refreshes():
     anyio.run(_slack_ticket_events_ignore_synced_refreshes)
+
+
+def test_slack_access_request_list_reconciles_closed_ticket():
+    anyio.run(_slack_access_request_list_reconciles_closed_ticket)
 
 
 async def _slack_supported_options_and_preview():
@@ -194,6 +198,42 @@ async def _slack_ticket_events_ignore_synced_refreshes():
         threads = list((await session.execute(select(SlackTicketThread))).scalars())
         assert items == []
         assert threads == []
+
+
+async def _slack_access_request_list_reconciles_closed_ticket():
+    async with test_session() as session:
+        request = SlackAccessRequest(
+            status="job_queued",
+            workspace_id="T1",
+            channel_id="C1",
+            user_id="U1",
+            user_name="Bhavesh",
+            servicenow_number="INC0090004",
+            servicenow_sys_id="closed123",
+            created_job_ids=["job1"],
+            normalized_payload={
+                "app_key": "payroll_management",
+                "employee_id": "E1007",
+                "action": "grant",
+                "role": "Payroll Viewer",
+            },
+        )
+        ticket = ServiceNowTicket(
+            number="INC0090004",
+            sys_id="closed123",
+            table_name="incident",
+            short_description="IAM POC payroll request",
+            status="closed",
+            writeback_status="complete",
+            created_job_ids=["job1"],
+        )
+        session.add_all([request, ticket])
+        await session.commit()
+
+        rows = await slack.list_access_requests(session)
+
+        assert rows[0].id == request.id
+        assert rows[0].status == "completed"
 
 
 class FakeSlackClient:

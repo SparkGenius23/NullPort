@@ -37,14 +37,12 @@ import {
   listSlackAccessRequests,
   listSlackOutbox,
   listSlackTicketThreads,
-  runServiceNowWriteback,
   ServiceNowTicket,
   SlackAccessRequest,
   SlackOutboxItem,
   SlackStatus,
   SlackTicketThread,
   WorkerHealth,
-  syncServiceNowTickets,
   testServiceNowConnection
 } from "@/api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -84,6 +82,21 @@ type Lookup = {
   agents: Map<string, Agent>;
 };
 
+const DASHBOARD_TABS = ["servicenow", "queues-workers", "applications", "jobs", "bots", "slack"] as const;
+const ACTIVE_BOT_STALE_MS = 5 * 60 * 1000;
+const DEFAULT_SERVICE_NOW_STATUS_FILTERS = [
+  "discovered",
+  "synced",
+  "parsed",
+  "job_queued",
+  "writeback_pending",
+  "writeback_failed"
+];
+const LOCAL_STORAGE_KEYS = {
+  activeTab: "aap.dashboard.activeTab",
+  serviceNowStatusFilters: "aap.dashboard.serviceNow.statusFilters"
+};
+
 export function App() {
   const queryClient = useQueryClient();
   const applications = useQuery({ queryKey: ["applications"], queryFn: listApplications });
@@ -103,22 +116,44 @@ export function App() {
   const [jobDialogId, setJobDialogId] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = usePersistentState<string>(LOCAL_STORAGE_KEYS.activeTab, "servicenow");
+  const [serviceNowStatusFilters, setServiceNowStatusFilters] = usePersistentState<string[]>(
+    LOCAL_STORAGE_KEYS.serviceNowStatusFilters,
+    DEFAULT_SERVICE_NOW_STATUS_FILTERS
+  );
 
   const lookup = useMemo<Lookup>(() => ({
     applications: new Map((applications.data ?? []).map((app) => [app.id, app])),
     agents: new Map((agents.data ?? []).map((agent) => [agent.id, agent]))
   }), [applications.data, agents.data]);
+  const visibleApplications = useMemo(
+    () => (applications.data ?? []).filter(isVisibleApplication).sort((a, b) => a.display_name.localeCompare(b.display_name)),
+    [applications.data]
+  );
+  const activeBots = useMemo(
+    () => (agents.data ?? []).filter(isActiveBot).sort((a, b) => a.name.localeCompare(b.name)),
+    [agents.data]
+  );
+  const sortedServiceNowTickets = useMemo(
+    () => sortServiceNowTickets(snowTickets.data ?? []),
+    [snowTickets.data]
+  );
+  const filteredServiceNowTickets = useMemo(
+    () => filterServiceNowTickets(sortedServiceNowTickets, serviceNowStatusFilters),
+    [sortedServiceNowTickets, serviceNowStatusFilters]
+  );
+  const selectedTab = DASHBOARD_TABS.includes(activeTab as (typeof DASHBOARD_TABS)[number]) ? activeTab : "servicenow";
 
   const selectedApplication = applicationDialogId
-    ? applications.data?.find((app) => app.id === applicationDialogId) ?? null
+    ? visibleApplications.find((app) => app.id === applicationDialogId) ?? null
     : null;
   const selectedJob = jobDialogId ? jobs.data?.find((job) => job.id === jobDialogId) ?? null : null;
   const selectedTicket = selectedTicketId
-    ? snowTickets.data?.find((ticket) => ticket.id === selectedTicketId) ?? null
-    : snowTickets.data?.[0] ?? null;
+    ? filteredServiceNowTickets.find((ticket) => ticket.id === selectedTicketId) ?? filteredServiceNowTickets[0] ?? null
+    : filteredServiceNowTickets[0] ?? null;
   const selectedBot = selectedBotId
-    ? agents.data?.find((agent) => agent.id === selectedBotId) ?? null
-    : agents.data?.[0] ?? null;
+    ? activeBots.find((agent) => agent.id === selectedBotId) ?? activeBots[0] ?? null
+    : activeBots[0] ?? null;
 
   const anyFetching =
     applications.isFetching ||
@@ -176,14 +211,14 @@ export function App() {
         {queryErrors.length ? <QueryErrorBanner errors={queryErrors} /> : null}
 
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Metric icon={<Database />} label="Applications" value={applications.data?.length ?? 0} />
-          <Metric icon={<Bot />} label="Bots" value={agents.data?.length ?? 0} />
+          <Metric icon={<Database />} label="Applications" value={visibleApplications.length} />
+          <Metric icon={<Bot />} label="Bots" value={activeBots.length} />
           <Metric icon={<TicketCheck />} label="ServiceNow" value={snowTickets.data?.length ?? 0} />
           <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [])} />
           <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} />
         </section>
 
-        <Tabs defaultValue="servicenow">
+        <Tabs value={selectedTab} onValueChange={setActiveTab}>
           <TabsList>
             <TabsTrigger value="servicenow">ServiceNow</TabsTrigger>
             <TabsTrigger value="queues-workers">Queues & Workers</TabsTrigger>
@@ -213,10 +248,13 @@ export function App() {
                 </CardHeader>
                 <CardContent>
                   <ServiceNowTicketTable
-                    tickets={snowTickets.data ?? []}
+                    tickets={filteredServiceNowTickets}
+                    allTickets={sortedServiceNowTickets}
                     selectedTicketId={selectedTicket?.id ?? null}
                     onSelect={setSelectedTicketId}
                     loading={snowTickets.isLoading}
+                    statusFilters={serviceNowStatusFilters}
+                    onStatusFiltersChange={setServiceNowStatusFilters}
                   />
                 </CardContent>
               </Card>
@@ -248,9 +286,9 @@ export function App() {
               </CardHeader>
               <CardContent>
                 <ApplicationTable
-                  applications={applications.data ?? []}
+                  applications={visibleApplications}
                   jobs={jobs.data ?? []}
-                  agents={agents.data ?? []}
+                  agents={activeBots}
                   loading={applications.isLoading}
                   onOpen={setApplicationDialogId}
                 />
@@ -278,9 +316,9 @@ export function App() {
 
           <TabsContent value="bots">
             <BotsView
-              agents={agents.data ?? []}
+              agents={activeBots}
               jobs={jobs.data ?? []}
-              applications={applications.data ?? []}
+              applications={visibleApplications}
               selectedBot={selectedBot}
               onSelect={setSelectedBotId}
               loading={agents.isLoading}
@@ -302,7 +340,7 @@ export function App() {
       <ApplicationDialog
         application={selectedApplication}
         jobs={jobs.data ?? []}
-        agents={agents.data ?? []}
+        agents={activeBots}
         onOpenChange={(open) => {
           if (!open) setApplicationDialogId(null);
         }}
@@ -585,7 +623,6 @@ function WorkerHealthTable({ workers }: { workers: WorkerHealth[] }) {
 }
 
 function ServiceNowActions({ configured }: { configured: boolean }) {
-  const queryClient = useQueryClient();
   const testMutation = useMutation({
     mutationFn: testServiceNowConnection,
     onSuccess: (data) => {
@@ -595,49 +632,12 @@ function ServiceNowActions({ configured }: { configured: boolean }) {
       toast.error("ServiceNow connection failed", { description: errorMessage(error) });
     }
   });
-  const syncMutation = useMutation({
-    mutationFn: syncServiceNowTickets,
-    onSuccess: (data) => {
-      toast.success("ServiceNow intake complete", {
-        description: `Fetched ${data.fetched}; parsed ${data.parsed}; queued ${data.queued}.`
-      });
-    },
-    onError: (error) => {
-      toast.error("ServiceNow sync failed", { description: errorMessage(error) });
-    },
-    onSettled: () => {
-      invalidateOperationalQueries(queryClient);
-    }
-  });
-  const writebackMutation = useMutation({
-    mutationFn: runServiceNowWriteback,
-    onSuccess: (data) => {
-      toast.success("ServiceNow writeback complete", {
-        description: `Processed ${data.writebacks} upstream update(s).`
-      });
-    },
-    onError: (error) => {
-      toast.error("ServiceNow writeback failed", { description: errorMessage(error) });
-    },
-    onSettled: () => {
-      invalidateOperationalQueries(queryClient);
-    }
-  });
-  const busy = testMutation.isPending || syncMutation.isPending || writebackMutation.isPending;
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 sm:flex-row">
-      <Button onClick={() => testMutation.mutate()} disabled={busy || !configured}>
+      <Button onClick={() => testMutation.mutate()} disabled={testMutation.isPending || !configured}>
         <Activity data-icon="inline-start" className={testMutation.isPending ? "animate-pulse" : undefined} />
         {testMutation.isPending ? "Testing" : "Test ServiceNow"}
-      </Button>
-      <Button onClick={() => syncMutation.mutate()} disabled={busy || !configured} variant="outline">
-        <RefreshCw data-icon="inline-start" className={syncMutation.isPending ? "animate-spin" : undefined} />
-        {syncMutation.isPending ? "Running Intake" : "Run Intake Once"}
-      </Button>
-      <Button onClick={() => writebackMutation.mutate()} disabled={busy || !configured} variant="outline">
-        <RefreshCw data-icon="inline-start" className={writebackMutation.isPending ? "animate-spin" : undefined} />
-        {writebackMutation.isPending ? "Running Writeback" : "Run Writeback Once"}
       </Button>
     </div>
   );
@@ -865,54 +865,93 @@ function BotsView({
 
 function ServiceNowTicketTable({
   tickets,
+  allTickets,
   selectedTicketId,
   onSelect,
-  loading
+  loading,
+  statusFilters,
+  onStatusFiltersChange
 }: {
   tickets: ServiceNowTicket[];
+  allTickets: ServiceNowTicket[];
   selectedTicketId: string | null;
   onSelect: (id: string) => void;
   loading: boolean;
+  statusFilters: string[];
+  onStatusFiltersChange: (statuses: string[]) => void;
 }) {
   if (loading) return <Skeleton className="h-36 w-full" />;
+  const statusCounts = countTicketStatuses(allTickets);
+  const statusOptions = Object.entries(statusCounts).sort(([a], [b]) => a.localeCompare(b));
+
+  function toggleStatus(status: string) {
+    if (statusFilters.includes(status)) {
+      onStatusFiltersChange(statusFilters.filter((item) => item !== status));
+      return;
+    }
+    onStatusFiltersChange([...statusFilters, status].sort());
+  }
 
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Number</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Writeback</TableHead>
-          <TableHead>Parsed Request</TableHead>
-          <TableHead>Jobs</TableHead>
-          <TableHead>Last Seen</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {tickets.length ? tickets.map((ticket) => {
-          const selected = ticket.id === selectedTicketId;
-          return (
-            <TableRow
-              key={ticket.id}
-              aria-selected={selected}
-              aria-label={`Select ticket ${ticket.number}`}
-              className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              data-state={selected ? "selected" : undefined}
-              onClick={() => onSelect(ticket.id)}
-              onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}
-              tabIndex={0}
-            >
-              <TableCell className="font-medium">{ticket.number}</TableCell>
-              <TableCell><StatusBadge status={ticket.status} /></TableCell>
-              <TableCell><StatusBadge status={ticket.writeback_status} /></TableCell>
-              <TableCell>{parsedSummary(ticket)}</TableCell>
-              <TableCell>{ticket.created_job_ids.length}</TableCell>
-              <TableCell>{formatDate(ticket.last_seen_at)}</TableCell>
-            </TableRow>
-          );
-        }) : <EmptyTableRow colSpan={6} message="No ServiceNow tickets synced." />}
-      </TableBody>
-    </Table>
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase text-muted-foreground">Status</span>
+        <Button type="button" variant="outline" onClick={() => onStatusFiltersChange(DEFAULT_SERVICE_NOW_STATUS_FILTERS)}>
+          Active
+        </Button>
+        <Button type="button" variant="outline" onClick={() => onStatusFiltersChange([])}>
+          All
+        </Button>
+        {statusOptions.map(([status, count]) => (
+          <button
+            key={status}
+            type="button"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border bg-card px-2 text-xs font-medium transition hover:border-primary data-[selected=true]:border-primary data-[selected=true]:bg-primary/10"
+            data-selected={statusFilters.includes(status)}
+            onClick={() => toggleStatus(status)}
+          >
+            <span>{status}</span>
+            <Badge variant="outline">{count}</Badge>
+          </button>
+        ))}
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Number</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Writeback</TableHead>
+            <TableHead>Parsed Request</TableHead>
+            <TableHead>Jobs</TableHead>
+            <TableHead>Created</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tickets.length ? tickets.map((ticket) => {
+            const selected = ticket.id === selectedTicketId;
+            return (
+              <TableRow
+                key={ticket.id}
+                aria-selected={selected}
+                aria-label={`Select ticket ${ticket.number}`}
+                className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-state={selected ? "selected" : undefined}
+                onClick={() => onSelect(ticket.id)}
+                onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}
+                tabIndex={0}
+              >
+                <TableCell className="font-medium">{ticket.number}</TableCell>
+                <TableCell><StatusBadge status={ticket.status} /></TableCell>
+                <TableCell><StatusBadge status={ticket.writeback_status} /></TableCell>
+                <TableCell>{parsedSummary(ticket)}</TableCell>
+                <TableCell>{ticket.created_job_ids.length}</TableCell>
+                <TableCell>{formatDate(ticket.created_at)}</TableCell>
+              </TableRow>
+            );
+          }) : <EmptyTableRow colSpan={6} message={statusFilters.length ? "No tickets match the selected filters." : "No ServiceNow tickets synced."} />}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
@@ -1448,17 +1487,61 @@ function queuedCount(jobs: Job[]) {
   return jobs.filter((job) => isQueueStatus(job.status)).length;
 }
 
-function sumCounts(counts: Record<string, number>) {
-  return Object.values(counts).reduce((sum, value) => sum + value, 0);
+function isVisibleApplication(app: Application) {
+  return app.enabled && app.app_key !== "legacy_desktop_app";
 }
 
-function invalidateOperationalQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
-  void queryClient.invalidateQueries({ queryKey: ["servicenow-worker-status"] });
-  void queryClient.invalidateQueries({ queryKey: ["workers"] });
-  void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-  void queryClient.invalidateQueries({ queryKey: ["slack-status"] });
-  void queryClient.invalidateQueries({ queryKey: ["slack-outbox"] });
+function isActiveBot(agent: Agent) {
+  if (agent.status === "disabled" || agent.status === "offline") return false;
+  if (!agent.supported_app_keys.length && !agent.supported_recipe_keys.length) return false;
+  if (!agent.last_seen_at) return false;
+  return Date.now() - Date.parse(agent.last_seen_at) <= ACTIVE_BOT_STALE_MS;
+}
+
+function sortServiceNowTickets(tickets: ServiceNowTicket[]) {
+  return [...tickets].sort((a, b) => {
+    const numberDelta = ticketSequence(b.number) - ticketSequence(a.number);
+    if (numberDelta !== 0) return numberDelta;
+    return Date.parse(b.created_at) - Date.parse(a.created_at);
+  });
+}
+
+function filterServiceNowTickets(tickets: ServiceNowTicket[], statusFilters: string[]) {
+  if (!statusFilters.length) return tickets;
+  const selected = new Set(statusFilters);
+  return tickets.filter((ticket) => selected.has(ticket.status));
+}
+
+function countTicketStatuses(tickets: ServiceNowTicket[]) {
+  return tickets.reduce<Record<string, number>>((counts, ticket) => {
+    counts[ticket.status] = (counts[ticket.status] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
+function ticketSequence(number: string) {
+  const match = number.match(/(\d+)$/);
+  return match ? Number(match[1]) : 0;
+}
+
+function usePersistentState<T>(key: string, defaultValue: T): [T, (value: T) => void] {
+  const [state, setState] = useState<T>(() => readPersistentState(key, defaultValue));
+  function setPersistentState(value: T) {
+    setState(value);
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(key, JSON.stringify(value));
+  }
+  return [state, setPersistentState];
+}
+
+function readPersistentState<T>(key: string, defaultValue: T): T {
+  if (typeof window === "undefined") return defaultValue;
+  try {
+    const value = window.localStorage.getItem(key);
+    return value ? JSON.parse(value) as T : defaultValue;
+  } catch {
+    return defaultValue;
+  }
 }
 
 function isQueueStatus(status: string) {

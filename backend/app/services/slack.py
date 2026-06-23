@@ -110,8 +110,14 @@ async def status_summary(session: AsyncSession, settings: Settings | None = None
 
 
 async def list_access_requests(session: AsyncSession, limit: int = DEFAULT_LIMIT) -> list[SlackAccessRequest]:
-    result = await session.execute(select(SlackAccessRequest).order_by(SlackAccessRequest.created_at.desc()).limit(limit))
-    return list(result.scalars())
+    result = await session.execute(select(SlackAccessRequest).order_by(SlackAccessRequest.updated_at.desc()).limit(limit))
+    rows = list(result.scalars())
+    changed = False
+    for row in rows:
+        changed = await refresh_access_request_from_ticket(session, row) or changed
+    if changed:
+        await session.commit()
+    return rows
 
 
 async def list_outbox_items(
@@ -481,9 +487,9 @@ def build_servicenow_payload(row: SlackAccessRequest) -> dict[str, Any]:
     }
 
 
-async def refresh_access_request_from_ticket(session: AsyncSession, row: SlackAccessRequest) -> None:
+async def refresh_access_request_from_ticket(session: AsyncSession, row: SlackAccessRequest) -> bool:
     if not row.servicenow_number and not row.servicenow_sys_id:
-        return
+        return False
     stmt = select(ServiceNowTicket)
     if row.servicenow_number:
         stmt = stmt.where(ServiceNowTicket.number == row.servicenow_number)
@@ -491,7 +497,9 @@ async def refresh_access_request_from_ticket(session: AsyncSession, row: SlackAc
         stmt = stmt.where(ServiceNowTicket.sys_id == row.servicenow_sys_id)
     ticket = (await session.execute(stmt)).scalar_one_or_none()
     if not ticket:
-        return
+        return False
+    previous_status = row.status
+    previous_job_ids = list(row.created_job_ids or [])
     row.created_job_ids = ticket.created_job_ids
     if ticket.created_job_ids:
         row.status = SlackAccessRequestStatus.JOB_QUEUED.value
@@ -501,6 +509,7 @@ async def refresh_access_request_from_ticket(session: AsyncSession, row: SlackAc
         row.status = SlackAccessRequestStatus.COMPLETED.value
     if ticket.status == "escalated":
         row.status = SlackAccessRequestStatus.ESCALATED.value
+    return previous_status != row.status or previous_job_ids != list(row.created_job_ids or [])
 
 
 async def get_ticket_by_number(session: AsyncSession, ticket_number: str) -> ServiceNowTicket:

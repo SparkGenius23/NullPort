@@ -316,7 +316,7 @@ async def sync_ticket_by_number_or_sys_id(
 
 async def list_tickets(session: AsyncSession, limit: int = 100) -> list[ServiceNowTicket]:
     result = await session.execute(
-        select(ServiceNowTicket).order_by(ServiceNowTicket.last_seen_at.desc()).limit(limit)
+        select(ServiceNowTicket).order_by(ServiceNowTicket.created_at.desc()).limit(limit)
     )
     return list(result.scalars())
 
