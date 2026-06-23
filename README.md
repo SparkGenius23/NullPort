@@ -32,7 +32,7 @@ platform is the execution and evidence layer.
 | Concept | Meaning |
 | --- | --- |
 | Application | Target system to operate, for example `payroll_management`. |
-| Bot | Worker process capable of executing recipes against specific apps. |
+| Bot | Runtime executor capable of claiming jobs and executing recipes against specific apps. |
 | Recipe | Execution path such as standard grant, standard remove, elevated grant, or disable account. |
 | Job | One app/action/user/entitlement unit of work. |
 | Evidence | Screenshots and metadata uploaded by the bot after execution. |
@@ -149,6 +149,13 @@ Build check:
 
 ```bash
 pnpm build
+```
+
+Headless dashboard smoke check, with screenshots written to `/tmp` by default:
+
+```bash
+cd ..
+node scripts/ui_smoke_check.mjs
 ```
 
 ## Payroll Desktop Demo

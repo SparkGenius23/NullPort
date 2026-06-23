@@ -82,19 +82,27 @@ type Lookup = {
   agents: Map<string, Agent>;
 };
 
+type ServiceNowQueueFilter = {
+  mode: "incoming" | "all" | "custom";
+  statuses: string[];
+};
+
 const DASHBOARD_TABS = ["servicenow", "queues-workers", "applications", "jobs", "bots", "slack"] as const;
 const ACTIVE_BOT_STALE_MS = 5 * 60 * 1000;
-const DEFAULT_SERVICE_NOW_STATUS_FILTERS = [
-  "discovered",
-  "synced",
-  "parsed",
-  "job_queued",
-  "writeback_pending",
-  "writeback_failed"
+const SERVICE_NOW_TERMINAL_STATUSES = [
+  "closed",
+  "completed",
+  "escalated",
+  "parse_failed",
+  "cancelled",
+  "canceled",
+  "duplicate",
+  "ignored"
 ];
+const DEFAULT_SERVICE_NOW_QUEUE_FILTER: ServiceNowQueueFilter = { mode: "incoming", statuses: [] };
 const LOCAL_STORAGE_KEYS = {
   activeTab: "aap.dashboard.activeTab",
-  serviceNowStatusFilters: "aap.dashboard.serviceNow.statusFilters"
+  serviceNowQueueFilter: "aap.dashboard.serviceNow.queueFilter"
 };
 
 export function App() {
@@ -117,9 +125,9 @@ export function App() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = usePersistentState<string>(LOCAL_STORAGE_KEYS.activeTab, "servicenow");
-  const [serviceNowStatusFilters, setServiceNowStatusFilters] = usePersistentState<string[]>(
-    LOCAL_STORAGE_KEYS.serviceNowStatusFilters,
-    DEFAULT_SERVICE_NOW_STATUS_FILTERS
+  const [serviceNowQueueFilter, setServiceNowQueueFilter] = usePersistentState<ServiceNowQueueFilter>(
+    LOCAL_STORAGE_KEYS.serviceNowQueueFilter,
+    DEFAULT_SERVICE_NOW_QUEUE_FILTER
   );
 
   const lookup = useMemo<Lookup>(() => ({
@@ -139,8 +147,8 @@ export function App() {
     [snowTickets.data]
   );
   const filteredServiceNowTickets = useMemo(
-    () => filterServiceNowTickets(sortedServiceNowTickets, serviceNowStatusFilters),
-    [sortedServiceNowTickets, serviceNowStatusFilters]
+    () => filterServiceNowTickets(sortedServiceNowTickets, serviceNowQueueFilter),
+    [sortedServiceNowTickets, serviceNowQueueFilter]
   );
   const selectedTab = DASHBOARD_TABS.includes(activeTab as (typeof DASHBOARD_TABS)[number]) ? activeTab : "servicenow";
 
@@ -253,8 +261,8 @@ export function App() {
                     selectedTicketId={selectedTicket?.id ?? null}
                     onSelect={setSelectedTicketId}
                     loading={snowTickets.isLoading}
-                    statusFilters={serviceNowStatusFilters}
-                    onStatusFiltersChange={setServiceNowStatusFilters}
+                    queueFilter={serviceNowQueueFilter}
+                    onQueueFilterChange={setServiceNowQueueFilter}
                   />
                 </CardContent>
               </Card>
@@ -869,51 +877,73 @@ function ServiceNowTicketTable({
   selectedTicketId,
   onSelect,
   loading,
-  statusFilters,
-  onStatusFiltersChange
+  queueFilter,
+  onQueueFilterChange
 }: {
   tickets: ServiceNowTicket[];
   allTickets: ServiceNowTicket[];
   selectedTicketId: string | null;
   onSelect: (id: string) => void;
   loading: boolean;
-  statusFilters: string[];
-  onStatusFiltersChange: (statuses: string[]) => void;
+  queueFilter: ServiceNowQueueFilter;
+  onQueueFilterChange: (filter: ServiceNowQueueFilter) => void;
 }) {
   if (loading) return <Skeleton className="h-36 w-full" />;
   const statusCounts = countTicketStatuses(allTickets);
   const statusOptions = Object.entries(statusCounts).sort(([a], [b]) => a.localeCompare(b));
+  const incomingCount = allTickets.filter(isIncomingServiceNowTicket).length;
+  const terminalCount = allTickets.length - incomingCount;
 
   function toggleStatus(status: string) {
-    if (statusFilters.includes(status)) {
-      onStatusFiltersChange(statusFilters.filter((item) => item !== status));
+    const current = queueFilter.mode === "custom" ? queueFilter.statuses : [];
+    if (current.includes(status)) {
+      const next = current.filter((item) => item !== status);
+      onQueueFilterChange(next.length ? { mode: "custom", statuses: next } : { mode: "all", statuses: [] });
       return;
     }
-    onStatusFiltersChange([...statusFilters, status].sort());
+    onQueueFilterChange({ mode: "custom", statuses: [...current, status].sort() });
   }
 
   return (
     <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase text-muted-foreground">Status</span>
-        <Button type="button" variant="outline" onClick={() => onStatusFiltersChange(DEFAULT_SERVICE_NOW_STATUS_FILTERS)}>
-          Active
-        </Button>
-        <Button type="button" variant="outline" onClick={() => onStatusFiltersChange([])}>
-          All
-        </Button>
-        {statusOptions.map(([status, count]) => (
-          <button
-            key={status}
+      <div className="grid gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium uppercase text-muted-foreground">Queue View</span>
+          <Button
             type="button"
-            className="inline-flex h-8 items-center gap-1 rounded-lg border bg-card px-2 text-xs font-medium transition hover:border-primary data-[selected=true]:border-primary data-[selected=true]:bg-primary/10"
-            data-selected={statusFilters.includes(status)}
-            onClick={() => toggleStatus(status)}
+            variant={queueFilter.mode === "incoming" ? "default" : "outline"}
+            onClick={() => onQueueFilterChange(DEFAULT_SERVICE_NOW_QUEUE_FILTER)}
           >
-            <span>{status}</span>
-            <Badge variant="outline">{count}</Badge>
-          </button>
-        ))}
+            Incoming
+          </Button>
+          <Badge variant="outline">{incomingCount} open</Badge>
+          <Button
+            type="button"
+            variant={queueFilter.mode === "all" ? "default" : "outline"}
+            onClick={() => onQueueFilterChange({ mode: "all", statuses: [] })}
+          >
+            All
+          </Button>
+          <Badge variant="outline">{terminalCount} hidden terminal</Badge>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Incoming hides closed, escalated, parse_failed, and other terminal ticket states.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium uppercase text-muted-foreground">Status Filter</span>
+          {statusOptions.map(([status, count]) => (
+            <button
+              key={status}
+              type="button"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border bg-card px-2 text-xs font-medium transition hover:border-primary data-[selected=true]:border-primary data-[selected=true]:bg-primary/10"
+              data-selected={queueFilter.mode === "custom" && queueFilter.statuses.includes(status)}
+              onClick={() => toggleStatus(status)}
+            >
+              <span>{status}</span>
+              <Badge variant="outline">{count}</Badge>
+            </button>
+          ))}
+        </div>
       </div>
       <Table>
         <TableHeader>
@@ -948,7 +978,7 @@ function ServiceNowTicketTable({
                 <TableCell>{formatDate(ticket.created_at)}</TableCell>
               </TableRow>
             );
-          }) : <EmptyTableRow colSpan={6} message={statusFilters.length ? "No tickets match the selected filters." : "No ServiceNow tickets synced."} />}
+          }) : <EmptyTableRow colSpan={6} message={emptyServiceNowQueueMessage(queueFilter)} />}
         </TableBody>
       </Table>
     </div>
@@ -1507,9 +1537,11 @@ function sortServiceNowTickets(tickets: ServiceNowTicket[]) {
   });
 }
 
-function filterServiceNowTickets(tickets: ServiceNowTicket[], statusFilters: string[]) {
-  if (!statusFilters.length) return tickets;
-  const selected = new Set(statusFilters);
+function filterServiceNowTickets(tickets: ServiceNowTicket[], queueFilter: ServiceNowQueueFilter) {
+  if (queueFilter.mode === "all") return tickets;
+  if (queueFilter.mode === "incoming") return tickets.filter(isIncomingServiceNowTicket);
+  if (!queueFilter.statuses.length) return tickets;
+  const selected = new Set(queueFilter.statuses);
   return tickets.filter((ticket) => selected.has(ticket.status));
 }
 
@@ -1518,6 +1550,16 @@ function countTicketStatuses(tickets: ServiceNowTicket[]) {
     counts[ticket.status] = (counts[ticket.status] ?? 0) + 1;
     return counts;
   }, {});
+}
+
+function isIncomingServiceNowTicket(ticket: ServiceNowTicket) {
+  return !SERVICE_NOW_TERMINAL_STATUSES.includes(ticket.status);
+}
+
+function emptyServiceNowQueueMessage(queueFilter: ServiceNowQueueFilter) {
+  if (queueFilter.mode === "incoming") return "No incoming ServiceNow tickets. Terminal tickets are hidden by this view.";
+  if (queueFilter.mode === "custom") return "No tickets match the selected status filters.";
+  return "No ServiceNow tickets synced.";
 }
 
 function ticketSequence(number: string) {

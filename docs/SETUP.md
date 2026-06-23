@@ -108,8 +108,20 @@ In the UI:
 1. Open the `ServiceNow` tab.
 2. Confirm the connection status is configured.
 3. Click `Test Connection`.
-4. Click `Sync Tickets`.
-5. Select a ticket to see intake events.
+4. Let the ServiceNow intake worker poll automatically.
+5. Use `Incoming` / `All` queue filters to switch between incoming work and
+   historical terminal tickets.
+6. Select a ticket to see intake, job, evidence, and writeback events.
+
+Run a headless dashboard smoke check after frontend changes:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+node scripts/ui_smoke_check.mjs
+```
+
+The smoke check launches headless Chromium, verifies the main dashboard
+semantics, and writes screenshots such as `/tmp/aap-ui-servicenow-incoming.png`.
 
 ## 3.1 Slack MVP Configuration
 
@@ -193,6 +205,13 @@ Build check:
 
 ```bash
 pnpm build
+```
+
+Dashboard smoke check:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+node scripts/ui_smoke_check.mjs
 ```
 
 ## 6. Windows VM Prerequisites

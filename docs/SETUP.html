@@ -127,9 +127,16 @@ Health:          http://localhost:8000/api/v1/health</code></pre>
     <li>Open the ServiceNow tab.</li>
     <li>Confirm connection status is configured.</li>
     <li>Click Test Connection.</li>
-    <li>Click Sync Tickets.</li>
-    <li>Select a ticket to see intake events.</li>
+    <li>Let the ServiceNow intake worker poll automatically.</li>
+    <li>Use Incoming / All queue filters to switch between incoming work and historical terminal tickets.</li>
+    <li>Select a ticket to see intake, job, evidence, and writeback events.</li>
   </ol>
+  <p>Run a headless dashboard smoke check after frontend changes:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+node scripts/ui_smoke_check.mjs</code></pre>
+  <p>The smoke check launches headless Chromium, verifies the main dashboard
+  semantics, and writes screenshots such as
+  <code>/tmp/aap-ui-servicenow-incoming.png</code>.</p>
 
   <h2>3.1 Slack MVP Configuration</h2>
   <p>The Slack MVP can be developed without credentials, but live Slack testing
@@ -178,6 +185,9 @@ pnpm dev</code></pre>
   <pre><code>http://localhost:5173</code></pre>
   <p>Build check:</p>
   <pre><code>pnpm build</code></pre>
+  <p>Dashboard smoke check:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+node scripts/ui_smoke_check.mjs</code></pre>
 
   <h2>6. Windows VM Prerequisites</h2>
   <p>Inside the Windows VM, install the .NET 8 SDK x64.</p>

@@ -1,0 +1,256 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const baseUrl = process.env.AAP_UI_SMOKE_URL || "http://127.0.0.1:5173";
+const chromiumPath = process.env.AAP_UI_SMOKE_CHROMIUM || "chromium";
+const debugPort = Number(process.env.AAP_UI_SMOKE_CDP_PORT || "9223");
+const screenshotDir = process.env.AAP_UI_SMOKE_SCREENSHOT_DIR || "/tmp";
+const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "aap-ui-smoke-"));
+const debugUrl = `http://127.0.0.1:${debugPort}/json`;
+const serviceNowQueueFilterKey = "aap.dashboard.serviceNow.queueFilter";
+
+const browser = spawn(
+  chromiumPath,
+  [
+    "--headless=new",
+    `--remote-debugging-port=${debugPort}`,
+    "--no-sandbox",
+    "--disable-gpu",
+    `--user-data-dir=${profileDir}`,
+    baseUrl,
+  ],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+
+let browserOutput = "";
+browser.stdout.on("data", (chunk) => {
+  browserOutput += chunk.toString();
+});
+browser.stderr.on("data", (chunk) => {
+  browserOutput += chunk.toString();
+});
+
+try {
+  await waitForDebugPort();
+  const result = await runChecks();
+  console.log(JSON.stringify(result, null, 2));
+} finally {
+  browser.kill("SIGTERM");
+  fs.rmSync(profileDir, { recursive: true, force: true });
+}
+
+async function waitForDebugPort() {
+  const started = Date.now();
+  let lastError = "";
+  while (Date.now() - started < 15_000) {
+    if (browser.exitCode !== null) {
+      throw new Error(`Chromium exited early with code ${browser.exitCode}.\n${browserOutput}`);
+    }
+    try {
+      const response = await fetch(debugUrl);
+      if (response.ok) return;
+      lastError = `HTTP ${response.status}`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await sleep(100);
+  }
+  throw new Error(`Chromium DevTools did not start on ${debugUrl}: ${lastError}\n${browserOutput}`);
+}
+
+async function runChecks() {
+  const workerStatus = await fetchJson("/api/v1/servicenow/worker/status");
+  const expectedQueuedJobs = workerStatus.bot_job_queue?.queued ?? 0;
+  const pages = await (await fetch(debugUrl)).json();
+  const page = pages.find((item) => item.type === "page");
+  if (!page) throw new Error("No Chrome page target found");
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let nextId = 0;
+  const pending = new Map();
+
+  function send(method, params = {}) {
+    const id = ++nextId;
+    ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (!message.id || !pending.has(message.id)) return;
+    const callbacks = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) callbacks.reject(new Error(message.error.message));
+    else callbacks.resolve(message.result);
+  });
+
+  await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  async function evaluate(expression, awaitPromise = false) {
+    const result = await send("Runtime.evaluate", {
+      expression,
+      awaitPromise,
+      returnByValue: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || "Runtime evaluation failed");
+    }
+    return result.result.value;
+  }
+
+  async function waitForReady() {
+    await evaluate(`
+      new Promise((resolve, reject) => {
+        const started = Date.now();
+        const tick = () => {
+          const text = document.body?.innerText || "";
+          if (document.readyState === "complete" && text.includes("Access Automation Platform")) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() - started > 15000) {
+            reject(new Error("dashboard did not become ready"));
+            return;
+          }
+          setTimeout(tick, 100);
+        };
+        tick();
+      })
+    `, true);
+  }
+
+  async function navigate() {
+    await send("Page.navigate", { url: baseUrl });
+    await waitForReady();
+  }
+
+  async function clickByText(text) {
+    await evaluate(`
+      new Promise((resolve, reject) => {
+        const started = Date.now();
+        const tick = () => {
+          const elements = Array.from(document.querySelectorAll('button, [role="tab"]'));
+          const element = elements.find((item) => (item.textContent || "").trim() === ${JSON.stringify(text)});
+          if (element) {
+            element.click();
+            setTimeout(() => resolve(true), 500);
+            return;
+          }
+          if (Date.now() - started > 8000) {
+            reject(new Error("button not found: ${text}"));
+            return;
+          }
+          setTimeout(tick, 100);
+        };
+        tick();
+      })
+    `, true);
+  }
+
+  async function screenshot(fileName) {
+    const image = await send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+    });
+    const outputPath = path.join(screenshotDir, fileName);
+    fs.writeFileSync(outputPath, Buffer.from(image.data, "base64"));
+    return outputPath;
+  }
+
+  await navigate();
+  await evaluate("localStorage.clear()");
+  await navigate();
+
+  const activeServiceNow = await evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
+    return {
+      selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+      body: document.body.innerText,
+      rows,
+      queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
+    };
+  })()`);
+  const activeServiceNowScreenshot = await screenshot("aap-ui-servicenow-incoming.png");
+  assert(activeServiceNow.selectedTab === "ServiceNow", "ServiceNow should be the default selected tab");
+  assert(!activeServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "Incoming ServiceNow table should hide closed/escalated/parse_failed rows");
+  assert(!activeServiceNow.queueFilter || activeServiceNow.queueFilter.mode === "incoming", "Incoming ServiceNow filter should be the default queue mode");
+  assert(new RegExp(`Bot Queue\\s+${expectedQueuedJobs}\\b`).test(activeServiceNow.body), "Top Bot Queue metric should match backend worker queue status");
+
+  await clickByText("All");
+  const allServiceNow = await evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
+    return {
+      rows,
+      queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
+    };
+  })()`);
+  const allServiceNowScreenshot = await screenshot("aap-ui-servicenow-all.png");
+  assert(allServiceNow.queueFilter?.mode === "all", "All ServiceNow filter should persist all mode");
+  assert(allServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "All ServiceNow table should show terminal statuses");
+
+  await clickByText("Incoming");
+  const activeAgain = await evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null")`);
+  assert(activeAgain?.mode === "incoming", "Incoming ServiceNow filter should persist incoming mode");
+
+  await clickByText("Slack");
+  await navigate();
+  const slackState = await evaluate(`(() => ({
+    selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+    body: document.body.innerText,
+    activeTabStorage: localStorage.getItem("aap.dashboard.activeTab"),
+  }))()`);
+  const slackScreenshot = await screenshot("aap-ui-slack-persisted.png");
+  assert(slackState.selectedTab === "Slack", "Slack tab should persist after reload");
+  assert(slackState.activeTabStorage === '"slack"', "Slack active tab should be stored in localStorage");
+  assert(!/\bjob_queued\b/.test(slackState.body) || /\bcompleted\b/.test(slackState.body), "Slack requests should not be stuck only at job_queued");
+
+  await clickByText("Applications");
+  const applicationsState = await evaluate("document.body.innerText");
+  const applicationsScreenshot = await screenshot("aap-ui-applications.png");
+  assert(!applicationsState.includes("Legacy Desktop App"), "Legacy Desktop App should not appear in active applications");
+  assert(applicationsState.includes("Payroll Management App"), "Payroll Management App should appear");
+
+  await clickByText("Bots");
+  const botsState = await evaluate("document.body.innerText");
+  const botsScreenshot = await screenshot("aap-ui-bots.png");
+  assert(!botsState.includes("mainframe-bot-smoke"), "stale mainframe smoke bots should not appear");
+  assert(!botsState.includes("win11-qemu-desktop-01"), "old sidecar/agent row should not appear as a bot");
+
+  ws.close();
+  return {
+    ok: true,
+    screenshots: {
+      incomingServiceNow: activeServiceNowScreenshot,
+      allServiceNow: allServiceNowScreenshot,
+      slackPersisted: slackScreenshot,
+      applications: applicationsScreenshot,
+      bots: botsScreenshot,
+    },
+    incomingRows: activeServiceNow.rows.length,
+    allRows: allServiceNow.rows.length,
+  };
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function fetchJson(pathName) {
+  const response = await fetch(new URL(pathName, baseUrl));
+  if (!response.ok) throw new Error(`GET ${pathName} failed with HTTP ${response.status}`);
+  return response.json();
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
