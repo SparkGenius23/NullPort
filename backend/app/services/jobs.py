@@ -254,6 +254,7 @@ async def complete_job(
     job.claimed_by_agent_id = None
     job.claimed_until = None
     job.completed_at = utcnow()
+    job.last_error = ""
     job.result_summary = {
         "message": data.message,
         "before_state": data.before_state,

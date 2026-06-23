@@ -70,6 +70,10 @@ def test_agent_claim_complete_and_evidence_flow():
     anyio.run(_agent_claim_complete_and_evidence_flow)
 
 
+def test_agent_retry_success_clears_previous_error():
+    anyio.run(_agent_retry_success_clears_previous_error)
+
+
 def test_targeted_servicenow_sync_endpoint(monkeypatch):
     anyio.run(_targeted_servicenow_sync_endpoint, monkeypatch)
 
@@ -365,6 +369,100 @@ async def _agent_claim_complete_and_evidence_flow():
 
         events = (await client.get(f"/api/v1/jobs/{job_id}/events")).json()
         assert [event["event_type"] for event in events] == ["claimed", "started", "completed"]
+
+
+async def _agent_retry_success_clears_previous_error():
+    async with app_client() as client:
+        app_response = await client.post(
+            "/api/v1/applications",
+            json={
+                "app_key": "payroll_management",
+                "display_name": "Payroll Management App",
+                "runtime_type": "desktop_fla_ui",
+                "required_capability": "desktop_fla_ui",
+                "allowed_actions": ["grant", "remove", "disable"],
+                "active_recipe": "standard_grant_role",
+            },
+        )
+        assert app_response.status_code == 201
+
+        agent_response = await client.post(
+            "/api/v1/agents/register",
+            json={
+                "name": "payroll-bot-01",
+                "hostname": "win-vm-01",
+                "os": "windows",
+                "version": "0.1.0",
+                "capabilities": ["desktop_fla_ui"],
+                "supported_app_keys": ["payroll_management"],
+                "supported_recipe_keys": ["standard_grant_role"],
+            },
+        )
+        assert agent_response.status_code == 201
+        token = agent_response.json()["token"]
+
+        job_response = await client.post(
+            "/api/v1/jobs",
+            json={
+                "app_key": "payroll_management",
+                "action": "grant",
+                "user_ref": {"employee_id": "E1007"},
+                "entitlement_ref": {"role": "Payroll Viewer"},
+                "source_type": "servicenow",
+                "source_ref": {"number": "INC0092001"},
+                "approval_ref": "INC0092001",
+                "max_attempts": 3,
+            },
+        )
+        assert job_response.status_code == 201
+        job_id = job_response.json()["id"]
+
+        first_claim = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 1},
+            headers={"X-Agent-Token": token},
+        )
+        assert first_claim.status_code == 200
+        assert first_claim.json()["jobs"][0]["id"] == job_id
+
+        failure = await client.post(
+            f"/api/v1/agent/jobs/{job_id}/fail",
+            json={
+                "status": "technical_error",
+                "message": "preamble failed once",
+                "raw": {},
+                "retry_after_seconds": 0,
+            },
+            headers={"X-Agent-Token": token},
+        )
+        assert failure.status_code == 200
+        assert failure.json()["status"] == "retry_scheduled"
+        assert failure.json()["last_error"] == "preamble failed once"
+
+        second_claim = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 1},
+            headers={"X-Agent-Token": token},
+        )
+        assert second_claim.status_code == 200
+        assert second_claim.json()["jobs"][0]["id"] == job_id
+        assert second_claim.json()["jobs"][0]["attempts"] == 2
+
+        completion = await client.post(
+            f"/api/v1/agent/jobs/{job_id}/complete",
+            json={
+                "status": "succeeded",
+                "message": "grant verified on retry",
+                "before_state": {"entitlement_present": False},
+                "after_state": {"entitlement_present": True},
+                "raw": {},
+                "evidence_ids": [],
+            },
+            headers={"X-Agent-Token": token},
+        )
+        assert completion.status_code == 200
+        assert completion.json()["status"] == "succeeded"
+        assert completion.json()["last_error"] == ""
 
 
 def test_worker_health_api_marks_stale_workers_offline():
