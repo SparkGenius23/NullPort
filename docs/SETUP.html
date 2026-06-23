@@ -136,6 +136,7 @@ Health:          http://localhost:8000/api/v1/health</code></pre>
     <li>Let the ServiceNow intake worker poll automatically.</li>
     <li>Use Incoming / All queue filters to switch between incoming work and historical terminal tickets.</li>
     <li>Select a ticket to see intake, job, evidence, and writeback events.</li>
+    <li>Open Flow Trace to inspect the same request as one end-to-end journey across ServiceNow, bot jobs, evidence, writeback, and Slack notifications.</li>
   </ol>
   <p>The ServiceNow worker summary also foregrounds active work: intake shows
   <code>incoming</code>, writeback shows <code>pending</code>, and bot jobs show
@@ -253,6 +254,7 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</cod
       <pre><code>scripts/servicenow_cli.py create-payroll-ticket --scenario standard-grant --attachment-format xlsx</code></pre>
     </li>
     <li>Watch the ServiceNow ticket move from incoming work to a queued/running bot job and then writeback complete.</li>
+    <li>Open Flow Trace for the incident and confirm the request journey, job status, evidence count, and writeback status.</li>
     <li>Open the job detail and confirm events/evidence.</li>
   </ol>
 

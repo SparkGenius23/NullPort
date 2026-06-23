@@ -75,6 +75,8 @@ async function runChecks() {
   const serviceNowTickets = await fetchJson("/api/v1/servicenow/tickets");
   const applications = await fetchJson("/api/v1/applications");
   const jobs = await fetchJson("/api/v1/jobs?limit=100");
+  const latestTicket = [...serviceNowTickets].sort((a, b) => ticketSequence(b.number) - ticketSequence(a.number))[0] ?? null;
+  const latestTrace = latestTicket ? await fetchJson(`/api/v1/flow-traces/by-ticket/${latestTicket.number}`) : null;
   const visibleApplicationIds = new Set(
     applications
       .filter((application) => application.enabled && application.app_key !== "legacy_desktop_app")
@@ -332,6 +334,26 @@ async function runChecks() {
   const activeAgain = await evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null")`);
   assert(activeAgain?.mode === "incoming", "Incoming ServiceNow filter should persist incoming mode");
 
+  let flowTraceScreenshot = null;
+  if (latestTicket && latestTrace) {
+    await clickByText("Flow Trace");
+    await waitForText("Request Journey");
+    const flowTraceState = await evaluate(`(() => ({
+      selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+      body: document.body.innerText,
+      timelineRows: document.querySelectorAll('[data-testid="flow-trace-timeline-row"]').length,
+      evidenceSummary: document.querySelector('[data-testid="flow-trace-evidence-count"]')?.textContent || "",
+      activeLookup: document.querySelector('[data-testid="flow-trace-active-lookup"]')?.textContent || "",
+    }))()`);
+    flowTraceScreenshot = await screenshot("aap-ui-flow-trace.png");
+    assert(flowTraceState.selectedTab === "Flow Trace", "Flow Trace tab should be selected");
+    assert(flowTraceState.activeLookup.includes(latestTicket.number), "Flow Trace should default to the latest ticket");
+    assert(flowTraceState.body.includes(latestTicket.number), "Flow Trace should render latest ticket number");
+    assert(flowTraceState.timelineRows === latestTrace.timeline.length, "Flow Trace should render the backend-owned timeline");
+    assert(flowTraceState.evidenceSummary.includes(`${latestTrace.evidence.length} artifacts`), "Flow Trace should render evidence artifact count");
+    assert(flowTraceState.body.includes("Slack & Writeback"), "Flow Trace should render notification/writeback state");
+  }
+
   await clickByText("Slack");
   await navigate();
   const slackState = await evaluate(`(() => ({
@@ -372,6 +394,7 @@ async function runChecks() {
       incomingServiceNow: activeServiceNowScreenshot,
       allServiceNow: allServiceNowScreenshot,
       parseFailedTimeline: parseFailedTimelineScreenshot,
+      flowTrace: flowTraceScreenshot,
       slackPersisted: slackScreenshot,
       applications: applicationsScreenshot,
       jobs: jobsScreenshot,
@@ -412,4 +435,9 @@ function maxConsecutiveDuplicateEvents(events) {
     max = Math.max(max, current);
   }
   return max;
+}
+
+function ticketSequence(number) {
+  const match = String(number || "").match(/(\d+)$/);
+  return match ? Number(match[1]) : 0;
 }

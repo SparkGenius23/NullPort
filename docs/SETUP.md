@@ -118,6 +118,8 @@ In the UI:
 5. Use `Incoming` / `All` queue filters to switch between incoming work and
    historical terminal tickets.
 6. Select a ticket to see intake, job, evidence, and writeback events.
+7. Open `Flow Trace` to inspect the same request as one end-to-end journey
+   across ServiceNow, bot jobs, evidence, writeback, and Slack notifications.
 
 The ServiceNow worker summary also foregrounds active work: intake shows
 `incoming`, writeback shows `pending`, and bot jobs show `active`. Terminal
@@ -335,7 +337,9 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj
 
 7. Watch the ServiceNow ticket move from incoming work to a queued/running bot
    job and then writeback complete.
-8. Open the job detail and confirm events/evidence.
+8. Open `Flow Trace` for the incident and confirm the request journey, job
+   status, evidence count, and writeback status.
+9. Open the job detail and confirm events/evidence.
 
 ## 10. Mainframe TN3270 Demo Setup
 

@@ -332,8 +332,9 @@ The dashboard shows:
 - ServiceNow connection and queue status.
 - Incoming ServiceNow work first, with closed/escalated/parse_failed history hidden unless `All` is selected.
 - Overview metrics show incoming ticket count first, with total ServiceNow history as secondary context.
-- Intake and writeback controls.
+- Safe ServiceNow connectivity test.
 - Synced ServiceNow tickets and parsed request rows.
+- Flow Trace for one end-to-end request across ticket, job, evidence, writeback, and Slack notification state.
 - Created automation jobs.
 - Bot status, supported apps, supported recipes, and matching queue.
 - Job timelines and inline evidence screenshot/transcript carousel.
@@ -341,6 +342,8 @@ The dashboard shows:
 Primary tabs:
 
 - `ServiceNow`
+- `Flow Trace`
+- `Queues & Workers`
 - `Applications`
 - `Jobs`
 - `Bots`

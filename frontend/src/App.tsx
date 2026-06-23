@@ -1,4 +1,4 @@
-import { KeyboardEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -19,7 +19,12 @@ import {
   Agent,
   Application,
   EvidenceArtifact,
+  FlowTrace,
+  FlowTraceEvidence,
   getHealthStatus,
+  getFlowTraceByJob,
+  getFlowTraceBySlackRequest,
+  getFlowTraceByTicket,
   getJobEvidence,
   getJobEvidenceContentUrl,
   getJobEvents,
@@ -67,6 +72,8 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Table,
   TableBody,
@@ -87,7 +94,14 @@ type ServiceNowQueueFilter = {
   statuses: string[];
 };
 
-const DASHBOARD_TABS = ["servicenow", "queues-workers", "applications", "jobs", "bots", "slack"] as const;
+type FlowTraceLookupMode = "ticket" | "job" | "slack-request";
+
+type FlowTraceLookup = {
+  mode: FlowTraceLookupMode;
+  value: string;
+};
+
+const DASHBOARD_TABS = ["servicenow", "flow-trace", "queues-workers", "applications", "jobs", "bots", "slack"] as const;
 const ACTIVE_BOT_STALE_MS = 5 * 60 * 1000;
 const SERVICE_NOW_TERMINAL_STATUSES = [
   "closed",
@@ -112,9 +126,11 @@ const BOT_JOB_TERMINAL_STATUSES = [
   "technical_error"
 ];
 const DEFAULT_SERVICE_NOW_QUEUE_FILTER: ServiceNowQueueFilter = { mode: "incoming", statuses: [] };
+const DEFAULT_FLOW_TRACE_LOOKUP: FlowTraceLookup = { mode: "ticket", value: "" };
 const LOCAL_STORAGE_KEYS = {
   activeTab: "aap.dashboard.activeTab",
-  serviceNowQueueFilter: "aap.dashboard.serviceNow.queueFilter"
+  serviceNowQueueFilter: "aap.dashboard.serviceNow.queueFilter",
+  flowTraceLookup: "aap.dashboard.flowTrace.lookup"
 };
 
 export function App() {
@@ -140,6 +156,10 @@ export function App() {
   const [serviceNowQueueFilter, setServiceNowQueueFilter] = usePersistentState<ServiceNowQueueFilter>(
     LOCAL_STORAGE_KEYS.serviceNowQueueFilter,
     DEFAULT_SERVICE_NOW_QUEUE_FILTER
+  );
+  const [flowTraceLookup, setFlowTraceLookup] = usePersistentState<FlowTraceLookup>(
+    LOCAL_STORAGE_KEYS.flowTraceLookup,
+    DEFAULT_FLOW_TRACE_LOOKUP
   );
 
   const lookup = useMemo<Lookup>(() => ({
@@ -219,6 +239,11 @@ export function App() {
     void queryClient.invalidateQueries();
   }
 
+  function openFlowTrace(lookup: FlowTraceLookup) {
+    setFlowTraceLookup(lookup);
+    setActiveTab("flow-trace");
+  }
+
   return (
     <>
       <main className="mx-auto flex w-[min(1500px,calc(100vw-28px))] flex-col gap-4 py-5">
@@ -261,6 +286,7 @@ export function App() {
         <Tabs value={selectedTab} onValueChange={setActiveTab}>
           <TabsList>
             <TabsTrigger value="servicenow">ServiceNow</TabsTrigger>
+            <TabsTrigger value="flow-trace">Flow Trace</TabsTrigger>
             <TabsTrigger value="queues-workers">Queues & Workers</TabsTrigger>
             <TabsTrigger value="applications">Applications</TabsTrigger>
             <TabsTrigger value="jobs">Jobs</TabsTrigger>
@@ -298,8 +324,22 @@ export function App() {
                   />
                 </CardContent>
               </Card>
-              <ServiceNowTicketDetail ticket={selectedTicket} jobs={visibleJobs} />
+              <ServiceNowTicketDetail
+                ticket={selectedTicket}
+                jobs={visibleJobs}
+                onOpenFlowTrace={(ticketNumber) => openFlowTrace({ mode: "ticket", value: ticketNumber })}
+              />
             </div>
+          </TabsContent>
+
+          <TabsContent value="flow-trace">
+            <FlowTraceView
+              lookup={flowTraceLookup}
+              onLookupChange={setFlowTraceLookup}
+              tickets={sortedServiceNowTickets}
+              jobs={visibleJobs}
+              slackAccessRequests={slackAccessRequests.data ?? []}
+            />
           </TabsContent>
 
           <TabsContent value="queues-workers">
@@ -388,6 +428,7 @@ export function App() {
       <JobDialog
         job={selectedJob}
         lookup={lookup}
+        onOpenFlowTrace={(jobId) => openFlowTrace({ mode: "job", value: jobId })}
         onOpenChange={(open) => {
           if (!open) setJobDialogId(null);
         }}
@@ -553,6 +594,292 @@ function SlackOutboxTable({ items }: { items: SlackOutboxItem[] }) {
         )) : <EmptyTableRow colSpan={6} message="No Slack outbox items." />}
       </TableBody>
     </Table>
+  );
+}
+
+function FlowTraceView({
+  lookup,
+  onLookupChange,
+  tickets,
+  jobs,
+  slackAccessRequests
+}: {
+  lookup: FlowTraceLookup;
+  onLookupChange: (lookup: FlowTraceLookup) => void;
+  tickets: ServiceNowTicket[];
+  jobs: Job[];
+  slackAccessRequests: SlackAccessRequest[];
+}) {
+  const latestTicket = tickets[0] ?? null;
+  const sortedJobs = useMemo(
+    () => [...jobs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    [jobs]
+  );
+  const sortedSlackRequests = useMemo(
+    () => [...slackAccessRequests].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)),
+    [slackAccessRequests]
+  );
+  const activeMode = lookup.value ? lookup.mode : "ticket";
+  const activeValue = lookup.value || latestTicket?.number || "";
+  const [draftMode, setDraftMode] = useState<FlowTraceLookupMode>(activeMode);
+  const [draftValue, setDraftValue] = useState(activeValue);
+
+  useEffect(() => {
+    setDraftMode(activeMode);
+    setDraftValue(activeValue);
+  }, [activeMode, activeValue]);
+
+  const trace = useQuery({
+    queryKey: ["flow-trace", activeMode, activeValue],
+    queryFn: () => fetchFlowTrace(activeMode, activeValue),
+    enabled: Boolean(activeValue),
+    retry: 1,
+    refetchInterval: activeValue ? 7000 : false
+  });
+
+  function submitLookup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = draftValue.trim();
+    if (!value) return;
+    onLookupChange({ mode: draftMode, value });
+  }
+
+  function setShortcut(next: FlowTraceLookup) {
+    onLookupChange(next);
+    setDraftMode(next.mode);
+    setDraftValue(next.value);
+  }
+
+  return (
+    <div className="grid gap-4" data-testid="flow-trace-view">
+      <Card>
+        <CardHeader>
+          <CardTitle>Flow Trace</CardTitle>
+          <CardDescription>One request journey across origin, ServiceNow, bot execution, evidence, writeback, and Slack notifications.</CardDescription>
+          <CardAction>{trace.isFetching ? <Badge variant="secondary">Refreshing</Badge> : <Badge variant="outline">Read only</Badge>}</CardAction>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <form className="grid gap-2 md:grid-cols-[170px_1fr_auto]" onSubmit={submitLookup}>
+            <NativeSelect
+              value={draftMode}
+              onChange={(event) => setDraftMode(event.currentTarget.value as FlowTraceLookupMode)}
+              aria-label="Flow trace lookup type"
+            >
+              <NativeSelectOption value="ticket">Ticket number</NativeSelectOption>
+              <NativeSelectOption value="job">Job id</NativeSelectOption>
+              <NativeSelectOption value="slack-request">Slack request id</NativeSelectOption>
+            </NativeSelect>
+            <Input
+              value={draftValue}
+              onChange={(event) => setDraftValue(event.currentTarget.value)}
+              placeholder={flowTracePlaceholder(draftMode)}
+              aria-label="Flow trace lookup value"
+            />
+            <Button type="submit" disabled={!draftValue.trim()}>
+              <Activity data-icon="inline-start" />
+              Trace
+            </Button>
+          </form>
+          <div className="flex flex-wrap gap-2">
+            {latestTicket ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShortcut({ mode: "ticket", value: latestTicket.number })}
+              >
+                Latest ticket {latestTicket.number}
+              </Button>
+            ) : null}
+            {sortedJobs[0] ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShortcut({ mode: "job", value: sortedJobs[0].id })}
+              >
+                Latest job {shortId(sortedJobs[0].id)}
+              </Button>
+            ) : null}
+            {sortedSlackRequests[0] ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShortcut({ mode: "slack-request", value: sortedSlackRequests[0].id })}
+              >
+                Latest Slack request {shortId(sortedSlackRequests[0].id)}
+              </Button>
+            ) : null}
+          </div>
+          <div className="text-xs text-muted-foreground" data-testid="flow-trace-active-lookup">
+            {activeValue ? `Tracing by ${flowTraceModeLabel(activeMode)}: ${activeValue}` : "No ticket, job, or Slack request available yet."}
+          </div>
+        </CardContent>
+      </Card>
+
+      {!activeValue ? (
+        <Card>
+          <CardContent className="py-6 text-sm text-muted-foreground">No synced requests are available to trace yet.</CardContent>
+        </Card>
+      ) : trace.isLoading ? (
+        <Skeleton className="h-96 w-full" />
+      ) : trace.error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Flow trace failed to load</AlertTitle>
+          <AlertDescription>{errorMessage(trace.error)}</AlertDescription>
+        </Alert>
+      ) : trace.data ? (
+        <FlowTraceContent trace={trace.data} />
+      ) : null}
+    </div>
+  );
+}
+
+function FlowTraceContent({ trace }: { trace: FlowTrace }) {
+  const ticketNumber = trace.servicenow_ticket?.number || String(trace.origin_summary.ticket_number ?? "");
+  const jobStatusEntries = Object.entries(trace.origin_summary.job_statuses ?? {});
+
+  return (
+    <div className="grid gap-4">
+      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+        <Info label="Origin" value={String(trace.origin_summary.origin ?? "unknown")} />
+        <Info label="Ticket" value={ticketNumber || "-"} />
+        <Info label="Writeback" value={String(trace.writeback_outcome.status ?? "-")} />
+        <Info label="Jobs" value={String(trace.jobs.length)} />
+        <Info label="Evidence" value={String(trace.evidence.length)} />
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-[0.78fr_1.22fr]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Request Snapshot</CardTitle>
+            <CardDescription>Correlated records for the currently traced request.</CardDescription>
+            <CardAction>{trace.servicenow_ticket ? <StatusBadge status={trace.servicenow_ticket.status} /> : <Badge variant="outline">No ticket</Badge>}</CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Info label="ServiceNow" value={ticketNumber || "-"} />
+              <Info label="Source" value={String(trace.origin_summary.origin ?? "-")} />
+              <Info label="Ticket Status" value={trace.servicenow_ticket?.status ?? "-"} />
+              <Info label="Writeback Status" value={String(trace.writeback_outcome.status ?? "-")} />
+            </div>
+            <div className="grid gap-2">
+              <h3 className="text-sm font-medium">Job Statuses</h3>
+              <div className="flex flex-wrap gap-2" data-testid="flow-trace-job-statuses">
+                {jobStatusEntries.length ? jobStatusEntries.map(([jobId, status]) => (
+                  <Badge key={jobId} variant="outline">{shortId(jobId)}: {String(status)}</Badge>
+                )) : <Badge variant="outline">no jobs</Badge>}
+              </div>
+            </div>
+            <MiniJobList title="Automation Jobs" jobs={trace.jobs} />
+            <FlowTraceResultList trace={trace} />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Request Journey</CardTitle>
+            <CardDescription>Backend-owned timeline from ticket intake through notifications.</CardDescription>
+            <CardAction><Badge variant="secondary">{trace.timeline.length} events</Badge></CardAction>
+          </CardHeader>
+          <CardContent>
+            <FlowTraceTimeline trace={trace} />
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Evidence</CardTitle>
+            <CardDescription>Artifacts uploaded by the bot for this request.</CardDescription>
+            <CardAction><Badge variant="outline" data-testid="flow-trace-evidence-count">{trace.evidence.length} artifacts</Badge></CardAction>
+          </CardHeader>
+          <CardContent>
+            <FlowTraceEvidenceList artifacts={trace.evidence} />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Slack & Writeback</CardTitle>
+            <CardDescription>Notification delivery and system-of-record outcome.</CardDescription>
+            <CardAction>{trace.slack_ticket_thread ? <StatusBadge status={trace.slack_ticket_thread.latest_status} /> : <Badge variant="outline">No Slack thread</Badge>}</CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Info label="Slack Request" value={trace.slack_request?.id ? shortId(trace.slack_request.id) : "-"} />
+              <Info label="Slack Outbox" value={`${trace.slack_outbox.length} items`} />
+              <Info label="Thread" value={trace.slack_ticket_thread?.thread_ts || trace.slack_ticket_thread?.parent_message_ts || "-"} />
+              <Info label="Last Error" value={String(trace.writeback_outcome.last_error || "-")} />
+            </div>
+            <QueueCounts title="slack_outbox_by_status" counts={countSlackOutboxStatuses(trace)} />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function FlowTraceTimeline({ trace }: { trace: FlowTrace }) {
+  if (!trace.timeline.length) return <p className="text-sm text-muted-foreground">No trace events recorded.</p>;
+  return (
+    <ol className="flex flex-col gap-2">
+      {trace.timeline.map((event) => (
+        <li
+          key={`${event.source}-${event.ref_id}`}
+          className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[210px_1fr]"
+          data-testid="flow-trace-timeline-row"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap gap-1">
+              <Badge variant="outline">{event.source}</Badge>
+              <StatusBadge status={event.event_type} />
+            </div>
+            <span className="text-xs text-muted-foreground">{formatDate(event.created_at)}</span>
+          </div>
+          <p className="min-w-0 text-sm">{event.message || event.event_type}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function FlowTraceResultList({ trace }: { trace: FlowTrace }) {
+  if (!trace.automation_results.length) return <p className="text-sm text-muted-foreground">No automation result yet.</p>;
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Automation Results</h3>
+      <div className="grid gap-2">
+        {trace.automation_results.map((result) => (
+          <div key={result.id} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <StatusBadge status={result.final_status} />
+              <span className="text-xs text-muted-foreground">{formatDate(result.created_at)}</span>
+            </div>
+            <p>{result.message || result.final_status}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FlowTraceEvidenceList({ artifacts }: { artifacts: FlowTraceEvidence[] }) {
+  if (!artifacts.length) return <p className="text-sm text-muted-foreground">No evidence uploaded yet.</p>;
+  return (
+    <div className="grid gap-2" data-testid="flow-trace-evidence-list">
+      {artifacts.map((artifact) => (
+        <a
+          key={artifact.id}
+          href={getJobEvidenceContentUrl(artifact.job_id, artifact.id)}
+          target="_blank"
+          rel="noreferrer"
+          className="grid gap-1 rounded-lg border bg-muted/20 p-3 text-sm transition hover:border-primary hover:bg-accent"
+        >
+          <span className="font-medium">{artifact.label || artifact.file_name}</span>
+          <span className="text-xs text-muted-foreground">{artifact.file_name} / {artifact.content_type} / {formatBytes(artifact.size_bytes)}</span>
+        </a>
+      ))}
+    </div>
   );
 }
 
@@ -1073,7 +1400,15 @@ function ServiceNowTicketTable({
   );
 }
 
-function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | null; jobs: Job[] }) {
+function ServiceNowTicketDetail({
+  ticket,
+  jobs,
+  onOpenFlowTrace
+}: {
+  ticket: ServiceNowTicket | null;
+  jobs: Job[];
+  onOpenFlowTrace: (ticketNumber: string) => void;
+}) {
   const events = useQuery({
     queryKey: ["servicenow-ticket-events", ticket?.id],
     queryFn: () => getServiceNowTicketEvents(ticket!.id),
@@ -1094,6 +1429,10 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
       <CardContent className="flex flex-col gap-4">
         {ticket ? (
           <>
+            <Button type="button" variant="outline" onClick={() => onOpenFlowTrace(ticket.number)}>
+              <Activity data-icon="inline-start" />
+              Open Flow Trace
+            </Button>
             <div className="grid gap-3 md:grid-cols-2">
               <Info label="Number" value={ticket.number} />
               <Info label="Sys ID" value={ticket.sys_id} />
@@ -1193,10 +1532,12 @@ function ApplicationDialog({
 function JobDialog({
   job,
   lookup,
+  onOpenFlowTrace,
   onOpenChange
 }: {
   job: Job | null;
   lookup: Lookup;
+  onOpenFlowTrace: (jobId: string) => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const events = useQuery({
@@ -1232,6 +1573,10 @@ function JobDialog({
                 <Info label="Attempts" value={`${job.attempts}/${job.max_attempts}`} />
                 <Info label="Completed" value={job.completed_at ? formatDate(job.completed_at) : "Not complete"} />
               </div>
+              <Button type="button" variant="outline" onClick={() => onOpenFlowTrace(job.id)}>
+                <Activity data-icon="inline-start" />
+                Open Flow Trace
+              </Button>
               <KeyValue title="Source Ticket" data={job.source_ref} />
               <KeyValue title="Result Summary" data={job.result_summary} />
               <Timeline rows={(events.data ?? []).map(toTimelineRow)} />
@@ -1761,6 +2106,24 @@ function emptyServiceNowQueueMessage(queueFilter: ServiceNowQueueFilter) {
   return "No ServiceNow tickets synced.";
 }
 
+function fetchFlowTrace(mode: FlowTraceLookupMode, value: string) {
+  if (mode === "job") return getFlowTraceByJob(value);
+  if (mode === "slack-request") return getFlowTraceBySlackRequest(value);
+  return getFlowTraceByTicket(value);
+}
+
+function flowTracePlaceholder(mode: FlowTraceLookupMode) {
+  if (mode === "job") return "15bf9c2f-ca59-49aa-801a-c00ec843af29";
+  if (mode === "slack-request") return "slack access request id";
+  return "INC0010042";
+}
+
+function flowTraceModeLabel(mode: FlowTraceLookupMode) {
+  if (mode === "job") return "job id";
+  if (mode === "slack-request") return "Slack request id";
+  return "ticket number";
+}
+
 function serviceNowQueueFilterLabel(queueFilter: ServiceNowQueueFilter) {
   if (queueFilter.mode === "incoming") return "Showing incoming work only.";
   if (queueFilter.mode === "all") return "Showing all synced ServiceNow history.";
@@ -1790,6 +2153,17 @@ function readServiceNowRawValue(value: unknown) {
 
 function normalizeStatus(status: string) {
   return status.trim().toLowerCase();
+}
+
+function countSlackOutboxStatuses(trace: FlowTrace) {
+  return trace.slack_outbox.reduce<Record<string, number>>((counts, item) => {
+    counts[item.status] = (counts[item.status] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
+function shortId(value: string) {
+  return value.length > 8 ? value.slice(0, 8) : value;
 }
 
 function usePersistentState<T>(key: string, defaultValue: T): [T, (value: T) => void] {
