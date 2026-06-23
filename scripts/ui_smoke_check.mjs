@@ -234,10 +234,14 @@ async function runChecks() {
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('[data-testid="servicenow-ticket-row"]')).map((row) => row.innerText);
+    const rawDetails = document.querySelector('[data-testid="raw-json-details"]');
     return {
       rows,
       statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
+      rawDetailsExists: Boolean(rawDetails),
+      rawDetailsOpen: rawDetails?.hasAttribute("open") || false,
+      body: document.body.innerText,
     };
   })()`);
   const allServiceNowScreenshot = await screenshot("aap-ui-servicenow-all.png");
@@ -245,6 +249,9 @@ async function runChecks() {
   assert(allServiceNow.rows.length === serviceNowTickets.length, "All ServiceNow table should render one row per synced ticket");
   assert(allServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "All ServiceNow table should show terminal statuses");
   assert(/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(allServiceNow.statusFilterSummary), "All status filters should expose terminal statuses");
+  assert(allServiceNow.rawDetailsExists, "Ticket trace should keep raw parsed payload available as debug details");
+  assert(!allServiceNow.rawDetailsOpen, "Raw parsed payload should be collapsed by default");
+  assert(!allServiceNow.body.includes('"requests"'), "Collapsed raw parsed payload should not show JSON in the normal trace view");
 
   await clickByText("Incoming");
   const activeAgain = await evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null")`);

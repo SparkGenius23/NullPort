@@ -1074,7 +1074,7 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
             </div>
             {requestRows.length ? <RequestList requests={requestRows} /> : null}
             {attachmentRows.length ? <AttachmentList attachments={attachmentRows} /> : null}
-            <KeyValue title="Parsed Request" data={ticket.parsed_payload} />
+            <RawJsonDetails title="Raw Parsed Payload" data={ticket.parsed_payload} />
             <MiniJobList title="Created Jobs" jobs={createdJobs} />
             <Timeline rows={visibleEvents.map(toTimelineRow)} />
           </>
@@ -1536,6 +1536,26 @@ function KeyValue({ title, data }: { title: string; data: Record<string, unknown
         <p className="text-sm text-muted-foreground">None.</p>
       )}
     </div>
+  );
+}
+
+function RawJsonDetails({ title, data }: { title: string; data: Record<string, unknown> }) {
+  const entries = Object.entries(data ?? {}).filter(([, value]) => value !== "" && value !== null && value !== undefined);
+  if (!entries.length) return null;
+
+  return (
+    <details className="group rounded-lg border bg-muted/20 p-3 text-sm" data-testid="raw-json-details">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+        <span className="font-medium">{title}</span>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline">debug</Badge>
+          <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+        </div>
+      </summary>
+      <pre className="mt-3 max-h-72 overflow-auto rounded-lg border bg-background p-3 font-mono text-xs leading-5 text-muted-foreground">
+        {JSON.stringify(data, null, 2)}
+      </pre>
+    </details>
   );
 }
 
