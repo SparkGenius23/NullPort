@@ -138,7 +138,8 @@ semantics, and writes screenshots such as `/tmp/aap-ui-servicenow-incoming.png`.
 It runs desktop and mobile viewport passes, verifies that visible dashboard
 scroll regions own their overflow, and writes a manifest at
 `/tmp/aap-ui-smoke-manifest.json`. The manifest records the checked viewports,
-named assertions, screenshot paths, screenshot sizes, and row-count summary.
+named assertions, screenshot paths, screenshot sizes and dimensions, and
+row-count summary.
 Use `AAP_UI_SMOKE_SCREENSHOT_DIR` or `AAP_UI_SMOKE_MANIFEST` to redirect the
 artifacts.
 

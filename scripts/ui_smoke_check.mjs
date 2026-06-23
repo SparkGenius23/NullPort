@@ -8,6 +8,7 @@ const chromiumPath = process.env.AAP_UI_SMOKE_CHROMIUM || "chromium";
 const debugPort = Number(process.env.AAP_UI_SMOKE_CDP_PORT || "9223");
 const screenshotDir = process.env.AAP_UI_SMOKE_SCREENSHOT_DIR || "/tmp";
 const manifestPath = process.env.AAP_UI_SMOKE_MANIFEST || path.join(screenshotDir, "aap-ui-smoke-manifest.json");
+const minimumScreenshotBytes = 1024;
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "aap-ui-smoke-"));
 const debugUrl = `http://127.0.0.1:${debugPort}/json`;
 const serviceNowQueueFilterKey = "aap.dashboard.serviceNow.queueFilter";
@@ -240,8 +241,14 @@ async function runChecks() {
       format: "png",
       captureBeyondViewport: true,
     });
+    const buffer = Buffer.from(image.data, "base64");
+    const metadata = parsePngMetadata(buffer, fileName);
+    assert(
+      metadata.sizeBytes >= minimumScreenshotBytes,
+      `${fileName} should not be an empty or trivial screenshot. Size: ${metadata.sizeBytes} bytes`,
+    );
     const outputPath = path.join(screenshotDir, fileName);
-    fs.writeFileSync(outputPath, Buffer.from(image.data, "base64"));
+    fs.writeFileSync(outputPath, buffer);
     return outputPath;
   }
 
@@ -600,6 +607,7 @@ async function runChecks() {
       "Applications, jobs, and bots hide stale disabled rows",
       "Every visible scroll panel owns vertical overflow and has a max height",
       "Mobile ServiceNow and Flow Trace do not create document horizontal overflow",
+      "Every captured screenshot is a valid PNG with non-zero dimensions",
     ],
     incomingRows: activeServiceNow.rows.length,
     allRows: allServiceNow.rows.length,
@@ -611,13 +619,8 @@ function writeManifest(result) {
   const screenshots = Object.fromEntries(
     Object.entries(result.screenshots ?? {}).map(([name, filePath]) => {
       if (!filePath) return [name, null];
-      let sizeBytes = 0;
-      try {
-        sizeBytes = fs.statSync(filePath).size;
-      } catch {
-        sizeBytes = 0;
-      }
-      return [name, { path: filePath, sizeBytes }];
+      const metadata = parsePngMetadata(fs.readFileSync(filePath), name);
+      return [name, { path: filePath, ...metadata }];
     }),
   );
   const manifest = {
@@ -635,6 +638,16 @@ function writeManifest(result) {
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return { path: manifestPath, manifest };
+}
+
+function parsePngMetadata(buffer, label) {
+  const signature = "89504e470d0a1a0a";
+  assert(buffer.length >= 24, `${label} is too small to be a PNG screenshot`);
+  assert(buffer.subarray(0, 8).toString("hex") === signature, `${label} is not a PNG screenshot`);
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  assert(width > 0 && height > 0, `${label} should have non-zero PNG dimensions`);
+  return { sizeBytes: buffer.length, width, height };
 }
 
 function assert(condition, message) {
