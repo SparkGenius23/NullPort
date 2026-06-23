@@ -59,6 +59,7 @@ class AgentRead(BaseModel):
     supported_recipe_keys: list[str]
     status: AgentStatus
     last_seen_at: datetime | None
+    stale_seconds: int = 0
     created_at: datetime
     updated_at: datetime
 

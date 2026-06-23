@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +11,9 @@ from app.db.models import AutomationAgent
 from app.domain.enums import AgentStatus
 from app.domain.schemas import AgentHeartbeat, AgentRegister
 from app.services.exceptions import ConflictError, UnauthorizedError
+
+
+DEFAULT_OFFLINE_AFTER_SECONDS = 60
 
 
 async def register_agent(session: AsyncSession, data: AgentRegister) -> tuple[AutomationAgent, str]:
@@ -98,6 +103,56 @@ async def heartbeat_agent(
     return agent
 
 
-async def list_agents(session: AsyncSession) -> list[AutomationAgent]:
+async def list_agents(
+    session: AsyncSession,
+    *,
+    offline_after_seconds: int = DEFAULT_OFFLINE_AFTER_SECONDS,
+) -> list[dict]:
     result = await session.execute(select(AutomationAgent).order_by(AutomationAgent.name))
-    return list(result.scalars())
+    now = utcnow()
+    rows: list[dict] = []
+    for agent in result.scalars():
+        stale_seconds = stale_age_seconds(agent.last_seen_at, now=now)
+        rows.append(
+            {
+                "id": agent.id,
+                "name": agent.name,
+                "hostname": agent.hostname,
+                "os": agent.os,
+                "version": agent.version,
+                "capabilities": agent.capabilities,
+                "supported_app_keys": agent.supported_app_keys,
+                "supported_recipe_keys": agent.supported_recipe_keys,
+                "status": effective_status(
+                    agent.status,
+                    stale_seconds=stale_seconds,
+                    offline_after_seconds=offline_after_seconds,
+                ),
+                "last_seen_at": agent.last_seen_at,
+                "stale_seconds": stale_seconds,
+                "created_at": agent.created_at,
+                "updated_at": agent.updated_at,
+            }
+        )
+    return rows
+
+
+def stale_age_seconds(value: Any, *, now: Any | None = None) -> int:
+    if not value:
+        return 0
+    now = now or utcnow()
+    return max(0, int((now - value).total_seconds()))
+
+
+def effective_status(
+    stored_status: str,
+    *,
+    stale_seconds: int,
+    offline_after_seconds: int = DEFAULT_OFFLINE_AFTER_SECONDS,
+) -> AgentStatus:
+    status = AgentStatus(stored_status)
+    if status == AgentStatus.DISABLED:
+        return status
+    if stale_seconds > offline_after_seconds:
+        return AgentStatus.OFFLINE
+    return status

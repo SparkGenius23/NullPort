@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.deps import get_session
 from app.api import servicenow as servicenow_api
 from app.db.base import Base, utcnow
-from app.domain.enums import WorkerStatus
+from app.db.models import AutomationAgent
+from app.domain.enums import AgentStatus, WorkerStatus
 from app.main import create_app
 from app.services import worker_health
 
@@ -178,6 +179,69 @@ async def _agent_claim_complete_and_evidence_flow():
 
 def test_worker_health_api_marks_stale_workers_offline():
     anyio.run(_worker_health_api_marks_stale_workers_offline)
+
+
+def test_agent_api_marks_stale_agents_offline():
+    anyio.run(_agent_api_marks_stale_agents_offline)
+
+
+async def _agent_api_marks_stale_agents_offline():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    async def override_get_session() -> AsyncIterator:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_session] = override_get_session
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/agents/register",
+                json={
+                    "name": "old-mainframe-smoke",
+                    "hostname": "linux-mainframe-demo",
+                    "os": "linux",
+                    "version": "0.1.0-smoke",
+                    "capabilities": ["mainframe_3270"],
+                    "supported_app_keys": ["mainframe_racf_demo"],
+                    "supported_recipe_keys": ["mf_racf_grant_user"],
+                },
+            )
+            assert response.status_code == 201
+            agent_id = response.json()["agent"]["id"]
+
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            row = await session.get(AutomationAgent, agent_id)
+            assert row is not None
+            row.status = AgentStatus.ONLINE.value
+            row.last_seen_at = utcnow() - timedelta(seconds=120)
+            await session.commit()
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            agents_response = await client.get("/api/v1/agents?offline_after_seconds=30")
+
+        assert agents_response.status_code == 200
+        agents = agents_response.json()
+        assert len(agents) == 1
+        assert agents[0]["name"] == "old-mainframe-smoke"
+        assert agents[0]["status"] == "offline"
+        assert agents[0]["stale_seconds"] >= 120
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
 
 
 async def _worker_health_api_marks_stale_workers_offline():

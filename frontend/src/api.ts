@@ -25,6 +25,7 @@ export type Agent = {
   supported_recipe_keys: string[];
   status: "online" | "offline" | "disabled";
   last_seen_at: string | null;
+  stale_seconds: number;
 };
 
 export type WorkerStatus =
