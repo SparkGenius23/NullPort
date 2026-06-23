@@ -73,6 +73,14 @@ async function waitForDebugPort() {
 async function runChecks() {
   const workerStatus = await fetchJson("/api/v1/servicenow/worker/status");
   const serviceNowTickets = await fetchJson("/api/v1/servicenow/tickets");
+  const applications = await fetchJson("/api/v1/applications");
+  const jobs = await fetchJson("/api/v1/jobs?limit=100");
+  const visibleApplicationIds = new Set(
+    applications
+      .filter((application) => application.enabled && application.app_key !== "legacy_desktop_app")
+      .map((application) => application.id),
+  );
+  const expectedVisibleJobs = jobs.filter((job) => visibleApplicationIds.has(job.application_id)).length;
   const expectedQueuedJobs = workerStatus.bot_job_queue?.queued ?? 0;
   const expectedIncomingTickets = serviceNowTickets.filter((ticket) => !serviceNowTerminalStatuses.has(ticket.status)).length;
   const parseFailedTicket = serviceNowTickets.find((ticket) => ticket.status === "parse_failed");
@@ -338,6 +346,15 @@ async function runChecks() {
   assert(!applicationsState.includes("Legacy Desktop App"), "Legacy Desktop App should not appear in active applications");
   assert(applicationsState.includes("Payroll Management App"), "Payroll Management App should appear");
 
+  await clickByText("Jobs");
+  const jobsState = await evaluate(`(() => ({
+    body: document.body.innerText,
+    rows: Array.from(document.querySelectorAll('[data-testid="job-row"]')).map((row) => row.innerText),
+  }))()`);
+  const jobsScreenshot = await screenshot("aap-ui-jobs.png");
+  assert(jobsState.rows.length === expectedVisibleJobs, "Jobs table should hide disabled-app jobs");
+  assert(!jobsState.body.includes("Finance Auditor"), "Jobs table should not show stale legacy desktop jobs");
+
   await clickByText("Bots");
   const botsState = await evaluate("document.body.innerText");
   const botsScreenshot = await screenshot("aap-ui-bots.png");
@@ -353,6 +370,7 @@ async function runChecks() {
       parseFailedTimeline: parseFailedTimelineScreenshot,
       slackPersisted: slackScreenshot,
       applications: applicationsScreenshot,
+      jobs: jobsScreenshot,
       bots: botsScreenshot,
     },
     incomingRows: activeServiceNow.rows.length,

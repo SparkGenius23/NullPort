@@ -149,6 +149,10 @@ export function App() {
     () => (applications.data ?? []).filter(isVisibleApplication).sort((a, b) => a.display_name.localeCompare(b.display_name)),
     [applications.data]
   );
+  const visibleJobs = useMemo(() => {
+    const visibleApplicationIds = new Set(visibleApplications.map((app) => app.id));
+    return (jobs.data ?? []).filter((job) => visibleApplicationIds.has(job.application_id));
+  }, [jobs.data, visibleApplications]);
   const activeBots = useMemo(
     () => (agents.data ?? []).filter(isActiveBot).sort((a, b) => a.name.localeCompare(b.name)),
     [agents.data]
@@ -170,7 +174,7 @@ export function App() {
   const selectedApplication = applicationDialogId
     ? visibleApplications.find((app) => app.id === applicationDialogId) ?? null
     : null;
-  const selectedJob = jobDialogId ? jobs.data?.find((job) => job.id === jobDialogId) ?? null : null;
+  const selectedJob = jobDialogId ? visibleJobs.find((job) => job.id === jobDialogId) ?? null : null;
   const selectedTicket = selectedTicketId
     ? filteredServiceNowTickets.find((ticket) => ticket.id === selectedTicketId) ?? filteredServiceNowTickets[0] ?? null
     : filteredServiceNowTickets[0] ?? null;
@@ -243,7 +247,7 @@ export function App() {
             description={`${sortedServiceNowTickets.length} ServiceNow total`}
             testId="metric-servicenow-incoming"
           />
-          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [], visibleApplications)} description="active app jobs" />
+          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(visibleJobs, visibleApplications)} description="active app jobs" />
           <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} description="backend processes" />
         </section>
 
@@ -287,7 +291,7 @@ export function App() {
                   />
                 </CardContent>
               </Card>
-              <ServiceNowTicketDetail ticket={selectedTicket} jobs={jobs.data ?? []} />
+              <ServiceNowTicketDetail ticket={selectedTicket} jobs={visibleJobs} />
             </div>
           </TabsContent>
 
@@ -316,7 +320,7 @@ export function App() {
               <CardContent>
                 <ApplicationTable
                   applications={visibleApplications}
-                  jobs={jobs.data ?? []}
+                  jobs={visibleJobs}
                   agents={activeBots}
                   loading={applications.isLoading}
                   onOpen={setApplicationDialogId}
@@ -334,7 +338,7 @@ export function App() {
               </CardHeader>
               <CardContent>
                 <JobTable
-                  jobs={jobs.data ?? []}
+                  jobs={visibleJobs}
                   lookup={lookup}
                   loading={jobs.isLoading}
                   onOpen={setJobDialogId}
@@ -346,7 +350,7 @@ export function App() {
           <TabsContent value="bots">
             <BotsView
               agents={activeBots}
-              jobs={jobs.data ?? []}
+              jobs={visibleJobs}
               applications={visibleApplications}
               selectedBot={selectedBot}
               onSelect={setSelectedBotId}
@@ -368,7 +372,7 @@ export function App() {
 
       <ApplicationDialog
         application={selectedApplication}
-        jobs={jobs.data ?? []}
+        jobs={visibleJobs}
         agents={activeBots}
         onOpenChange={(open) => {
           if (!open) setApplicationDialogId(null);
@@ -829,7 +833,7 @@ function JobTable({
         {jobs.length ? jobs.map((job) => {
           const app = lookup.applications.get(job.application_id);
           return (
-            <SelectableRow key={job.id} label={`Open job ${job.id}`} onSelect={() => onOpen(job.id)}>
+            <SelectableRow key={job.id} label={`Open job ${job.id}`} onSelect={() => onOpen(job.id)} data-testid="job-row">
               <TableCell><StatusBadge status={job.status} /></TableCell>
               <TableCell>{ticketLabel(job)}</TableCell>
               <TableCell>{botLabel(job, lookup, app)}</TableCell>
@@ -1598,11 +1602,22 @@ function RawJsonDetails({ title, data }: { title: string; data: Record<string, u
   );
 }
 
-function SelectableRow({ children, label, onSelect }: { children: ReactNode; label: string; onSelect: () => void }) {
+function SelectableRow({
+  children,
+  label,
+  onSelect,
+  "data-testid": dataTestId
+}: {
+  children: ReactNode;
+  label: string;
+  onSelect: () => void;
+  "data-testid"?: string;
+}) {
   return (
     <TableRow
       aria-label={label}
       className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid={dataTestId}
       onClick={onSelect}
       onKeyDown={(event) => onSelectableRowKeyDown(event, onSelect)}
       tabIndex={0}
