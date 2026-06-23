@@ -830,9 +830,9 @@ function FlowTraceTimeline({ trace }: { trace: FlowTrace }) {
   return (
     <ScrollPanel size="trace" className="border bg-background/35 p-2" data-testid="flow-trace-request-journey-scroll">
       <ol className="flex flex-col gap-2">
-        {trace.timeline.map((event) => (
+        {trace.timeline.map((event, index) => (
           <li
-            key={`${event.source}-${event.ref_id}`}
+            key={`${event.source}-${event.ref_id}-${event.event_type}-${event.created_at}-${index}`}
             className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[210px_1fr]"
             data-testid="flow-trace-timeline-row"
           >
