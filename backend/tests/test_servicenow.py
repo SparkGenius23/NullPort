@@ -681,14 +681,21 @@ async def _malformed_ticket_records_parse_failed_event():
             await session.commit()
 
             parsed, queued = await servicenow.process_ticket_queue(session)
+            parsed_repeat, queued_repeat = await servicenow.process_ticket_queue(session)
+            targeted_parsed, targeted_queued = await servicenow.process_ticket_queue(session, number="INC0010002")
             events = await servicenow.list_ticket_events(session, ticket.id)
             jobs = list((await session.execute(select(AutomationJob))).scalars())
 
         assert parsed == 0
         assert queued == 0
+        assert parsed_repeat == 0
+        assert queued_repeat == 0
+        assert targeted_parsed == 0
+        assert targeted_queued == 0
         assert jobs == []
-        assert [event.event_type for event in events] == ["parse_failed"]
+        assert [event.event_type for event in events] == ["parse_failed", "parse_failed"]
         assert events[0].message == "ticket missing required field(s): role"
+        assert events[1].message == "ticket missing required field(s): role"
     finally:
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

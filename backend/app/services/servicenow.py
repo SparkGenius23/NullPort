@@ -349,9 +349,10 @@ async def process_ticket_queue(
 ) -> tuple[int, int]:
     await ensure_payroll_demo_application(session)
     await ensure_mainframe_demo_application(session)
-    stmt = select(ServiceNowTicket).where(
-        ServiceNowTicket.status.not_in(["job_queued", "writeback_pending", "closed", "escalated"])
-    )
+    skipped_statuses = ["job_queued", "writeback_pending", "closed", "escalated"]
+    if not number and not sys_id:
+        skipped_statuses.append("parse_failed")
+    stmt = select(ServiceNowTicket).where(ServiceNowTicket.status.not_in(skipped_statuses))
     if number:
         stmt = stmt.where(ServiceNowTicket.number == number)
     if sys_id:
