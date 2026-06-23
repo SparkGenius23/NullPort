@@ -219,6 +219,15 @@ async def upsert_ticket_snapshot(session: AsyncSession, cfg: ServiceNowRuntimeCo
 
     result = await session.execute(select(ServiceNowTicket).where(ServiceNowTicket.number == number))
     ticket = result.scalar_one_or_none()
+    new_values = {
+        "sys_id": sys_id or (ticket.sys_id if ticket is not None else ""),
+        "table_name": cfg.table,
+        "requestor": _field(record, "requested_for") or _field(record, "opened_by"),
+        "short_description": _field(record, "short_description"),
+        "description": _field(record, "description"),
+        "state": _field(record, "state"),
+        "assignment_group": _field(record, "assignment_group"),
+    }
     if ticket is None:
         change = "created"
         ticket = ServiceNowTicket(number=number, sys_id=sys_id, table_name=cfg.table)
@@ -232,19 +241,27 @@ async def upsert_ticket_snapshot(session: AsyncSession, cfg: ServiceNowRuntimeCo
         )
         session.add(discovered_event)
     else:
-        change = "updated"
+        material_changes = {
+            field: {"before": getattr(ticket, field), "after": value}
+            for field, value in new_values.items()
+            if getattr(ticket, field) != value
+        }
+        change = "updated" if material_changes else "unchanged"
 
-    ticket.sys_id = sys_id or ticket.sys_id
-    ticket.table_name = cfg.table
-    ticket.requestor = _field(record, "requested_for") or _field(record, "opened_by")
-    ticket.short_description = _field(record, "short_description")
-    ticket.description = _field(record, "description")
-    ticket.state = _field(record, "state")
-    ticket.assignment_group = _field(record, "assignment_group")
+    ticket.sys_id = new_values["sys_id"] or ticket.sys_id
+    ticket.table_name = new_values["table_name"]
+    ticket.requestor = new_values["requestor"]
+    ticket.short_description = new_values["short_description"]
+    ticket.description = new_values["description"]
+    ticket.state = new_values["state"]
+    ticket.assignment_group = new_values["assignment_group"]
     ticket.raw = record
     if ticket.status not in {"job_queued", "writeback_pending", "closed", "escalated"}:
         ticket.status = "synced"
     ticket.last_seen_at = utcnow()
+
+    if change == "unchanged":
+        return change
 
     synced_event = ServiceNowTicketEvent(
         ticket_id=ticket.id,
@@ -255,6 +272,7 @@ async def upsert_ticket_snapshot(session: AsyncSession, cfg: ServiceNowRuntimeCo
             "assignment_group": ticket.assignment_group,
             "short_description": ticket.short_description,
             "description": ticket.description,
+            "changed_fields": material_changes if change == "updated" else {},
         },
     )
     session.add(synced_event)

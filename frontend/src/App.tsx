@@ -925,6 +925,7 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
   const createdJobs = ticket ? jobs.filter((job) => ticket.created_job_ids.includes(job.id)) : [];
   const requestRows = ticket ? parsedRequests(ticket) : [];
   const attachmentRows = ticket ? ticketAttachments(ticket) : [];
+  const visibleEvents = (events.data ?? []).filter((event) => event.event_type !== "synced");
 
   return (
     <Card>
@@ -946,7 +947,7 @@ function ServiceNowTicketDetail({ ticket, jobs }: { ticket: ServiceNowTicket | n
             {attachmentRows.length ? <AttachmentList attachments={attachmentRows} /> : null}
             <KeyValue title="Parsed Request" data={ticket.parsed_payload} />
             <MiniJobList title="Created Jobs" jobs={createdJobs} />
-            <Timeline rows={(events.data ?? []).map(toTimelineRow)} />
+            <Timeline rows={visibleEvents.map(toTimelineRow)} />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">No selected ticket.</p>

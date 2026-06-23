@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.db.models import AutomationJob, SlackOutboxItem, SlackTicketThread
+from app.db.models import AutomationJob, ServiceNowTicket, ServiceNowTicketEvent, SlackOutboxItem, SlackTicketThread
 from app.domain.enums import SlackOutboxOperation, SlackOutboxStatus
 from app.services import slack
 
@@ -31,6 +31,10 @@ def test_slack_confirm_creates_servicenow_ticket_and_correlates_job():
 
 def test_slack_outbox_posts_parent_and_updates_thread():
     anyio.run(_slack_outbox_posts_parent_and_updates_thread)
+
+
+def test_slack_ticket_events_ignore_synced_refreshes():
+    anyio.run(_slack_ticket_events_ignore_synced_refreshes)
 
 
 async def _slack_supported_options_and_preview():
@@ -157,6 +161,39 @@ async def _slack_outbox_posts_parent_and_updates_thread():
         assert refreshed_thread is not None
         assert refreshed_thread.parent_message_ts == "123.456"
         assert refreshed_thread.thread_ts == "123.456"
+
+
+async def _slack_ticket_events_ignore_synced_refreshes():
+    async with test_session() as session:
+        ticket = ServiceNowTicket(
+            number="INC0090003",
+            sys_id="sync123",
+            table_name="incident",
+            short_description="IAM POC payroll request",
+            status="closed",
+        )
+        session.add(ticket)
+        await session.flush()
+        event = ServiceNowTicketEvent(
+            ticket_id=ticket.id,
+            event_type="synced",
+            message="ticket snapshot refreshed from ServiceNow",
+            payload={"state": "Resolved"},
+        )
+        session.add(event)
+        await session.flush()
+
+        await slack.enqueue_ticket_event_milestone(
+            session,
+            ticket,
+            event,
+            settings=Settings(slack_bot_token="xoxb-test", slack_live_feed_channel_id="C1"),
+        )
+
+        items = list((await session.execute(select(SlackOutboxItem))).scalars())
+        threads = list((await session.execute(select(SlackTicketThread))).scalars())
+        assert items == []
+        assert threads == []
 
 
 class FakeSlackClient:

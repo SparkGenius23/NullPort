@@ -575,6 +575,8 @@ async def enqueue_ticket_event_milestone(
     *,
     settings: Settings | None = None,
 ) -> None:
+    if event.event_type == "synced":
+        return
     try:
         thread = await ensure_ticket_thread(session, ticket, settings=settings)
         if not thread:

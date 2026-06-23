@@ -198,6 +198,7 @@ async def _servicenow_sync_records_ticket_snapshot():
         assert result["fetched"] == 1
         assert result["created"] == 1
         assert result["queued"] == 1
+        assert result_repeat["updated"] == 0
         assert result_repeat["queued"] == 0
         assert tickets[0].number == "INC0010001"
         assert tickets[0].sys_id == "abc123"
@@ -213,7 +214,6 @@ async def _servicenow_sync_records_ticket_snapshot():
             "parsed",
             "job_queued",
             "writeback_pending",
-            "synced",
         ]
     finally:
         async with engine.begin() as conn:
