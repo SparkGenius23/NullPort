@@ -200,8 +200,9 @@ That script:
 7. Starts `payroll-bot-01`.
 
 The foreground PowerShell terminal streams the Windows bot lifecycle: heartbeat,
-claim attempts, job start, recipe operation start/end, evidence upload, and final
-completion/failure. The desktop sidecar writes detailed operation logs to
+claim attempts, ticket and recipe context, recipe operation start/end, evidence
+upload, and a final terminal summary with status, before/after state, evidence
+count, and message. The desktop sidecar writes detailed operation logs to
 `Z:\evidence\sidecar.stdout.log` and `Z:\evidence\sidecar.stderr.log`.
 
 Evidence is written under `Z:\evidence` and uploaded to the backend for each

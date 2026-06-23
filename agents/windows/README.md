@@ -34,3 +34,17 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj
 The agent currently handles one job at a time. That is deliberate for desktop
 automation because Windows UI sessions are shared and easy to destabilize with
 parallel automation.
+
+## Terminal Trace
+
+The foreground terminal prints a live operator trace:
+
+- heartbeat and claim status
+- job start with ticket, source, recipe, and attempt count
+- each sidecar operation start/end
+- evidence upload file names and artifact ids
+- one terminal summary line with final status, before/after state, evidence
+  count, and message
+
+The terminal trace is for live observability. Backend job events and evidence
+artifacts remain the durable audit record.

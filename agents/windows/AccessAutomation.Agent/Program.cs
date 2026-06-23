@@ -60,8 +60,9 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
 {
     try
     {
-        LogJob(job, $"started {job.Action} for {job.EmployeeId}/{job.Role}");
-        await backend.EventAsync(job.Id, "started", $"started {job.Action} for {job.EmployeeId}/{job.Role}");
+        LogJob(job, $"started {JobDescriptor(job)}");
+        LogJob(job, $"context: ticket={TicketLabel(job)} source={job.SourceType} recipe={job.RecipeKey} attempt={job.Attempts}/{job.MaxAttempts}");
+        await backend.EventAsync(job.Id, "started", $"started {JobDescriptor(job)}");
         await EnsureReadyAsync(job, backend, sidecar);
 
         if (job.Action == "grant")
@@ -95,6 +96,7 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
         {
             await backend.FailAsync(job.Id, "technical_error", $"{ex.GetType().Name}: {ex.Message}");
             LogJob(job, "reported technical_error to backend");
+            LogJob(job, $"terminal summary: ticket={TicketLabel(job)} recipe={job.RecipeKey} status=technical_error evidence=0 message=\"{OneLine(ex.Message)}\"");
         }
         catch (Exception failEx)
         {
@@ -310,12 +312,14 @@ static async Task CompleteAsync(AgentJob job, RecipeResult result, BackendClient
         LogJob(job, $"failing job as {result.Status}: {result.Message}");
         await backend.FailAsync(job.Id, result.Status, result.Message);
         LogJob(job, $"backend failure recorded: {result.Status}");
+        LogJob(job, $"terminal summary: ticket={TicketLabel(job)} recipe={job.RecipeKey} status={result.Status} before={result.PresentBefore} after={result.PresentAfter} evidence={result.EvidenceIds.Count} message=\"{OneLine(result.Message)}\"");
         return;
     }
 
     LogJob(job, $"completing job as {result.Status}: {result.Message}; evidence={result.EvidenceIds.Count}");
     await backend.CompleteAsync(job.Id, result);
     LogJob(job, $"backend completion recorded: {result.Status}");
+    LogJob(job, $"terminal summary: ticket={TicketLabel(job)} recipe={job.RecipeKey} status={result.Status} before={result.PresentBefore} after={result.PresentAfter} evidence={result.EvidenceIds.Count} message=\"{OneLine(result.Message)}\"");
 }
 
 static IReadOnlyList<string> EvidencePaths(SidecarOperationResponse response)
@@ -336,6 +340,45 @@ static void LogJob(AgentJob job, string message)
 static string ShortJobId(AgentJob job)
 {
     return job.Id.Length <= 8 ? job.Id : job.Id[..8];
+}
+
+static string JobDescriptor(AgentJob job)
+{
+    return $"{job.Action} {RoleDisplay(job)} for {job.EmployeeId}";
+}
+
+static string RoleDisplay(AgentJob job)
+{
+    return string.IsNullOrWhiteSpace(job.Role) ? "account" : job.Role;
+}
+
+static string TicketLabel(AgentJob job)
+{
+    return ReadOptionalString(job.SourceRef, "number")
+           ?? ReadOptionalString(job.SourceRef, "ticket_number")
+           ?? (string.IsNullOrWhiteSpace(job.ApprovalRef) ? "no-ticket" : job.ApprovalRef);
+}
+
+static string? ReadOptionalString(Dictionary<string, JsonElement> source, string key)
+{
+    if (!source.TryGetValue(key, out var value))
+    {
+        return null;
+    }
+
+    return value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number => value.GetRawText(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => null,
+    };
+}
+
+static string OneLine(string value)
+{
+    return value.Replace("\r", " ").Replace("\n", " ").Trim();
 }
 
 static void Log(string message)
@@ -542,16 +585,52 @@ internal sealed record AgentJob
     [JsonPropertyName("entitlement_ref")]
     public Dictionary<string, JsonElement> EntitlementRef { get; init; } = new();
 
+    [JsonPropertyName("recipe_key")]
+    public string RecipeKey { get; init; } = "unknown";
+
+    [JsonPropertyName("source_type")]
+    public string SourceType { get; init; } = "unknown";
+
+    [JsonPropertyName("source_ref")]
+    public Dictionary<string, JsonElement> SourceRef { get; init; } = new();
+
+    [JsonPropertyName("approval_ref")]
+    public string ApprovalRef { get; init; } = "";
+
+    [JsonPropertyName("attempts")]
+    public int Attempts { get; init; }
+
+    [JsonPropertyName("max_attempts")]
+    public int MaxAttempts { get; init; }
+
     public string EmployeeId => ReadString(UserRef, "employee_id");
-    public string Role => ReadString(EntitlementRef, "role");
+    public string Role => ReadOptionalString(EntitlementRef, "role") ?? "";
 
     private static string ReadString(Dictionary<string, JsonElement> source, string key)
     {
-        if (!source.TryGetValue(key, out var value))
+        var value = ReadOptionalString(source, key);
+        if (value is null)
         {
             throw new InvalidOperationException($"job payload missing '{key}'");
         }
-        return value.GetString() ?? throw new InvalidOperationException($"job payload '{key}' is not a string");
+        return value;
+    }
+
+    private static string? ReadOptionalString(Dictionary<string, JsonElement> source, string key)
+    {
+        if (!source.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => null,
+        };
     }
 }
 
