@@ -152,6 +152,9 @@ Docs:
 
 ## Windows Demo Rules
 
+- Before asking the user to run Windows-side tests, refresh the VM share from
+  Linux with `scripts/windows/sync-to-vmshare.sh --apply` unless the change is
+  already present under `/home/bhavesh/vmshare/access-automation-platform`.
 - The Windows runner should build from `Z:\access-automation-platform`, copy
   outputs to local temp, then run from local temp.
 - Evidence lives at `Z:\evidence`.

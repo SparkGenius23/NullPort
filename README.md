@@ -194,6 +194,18 @@ samples/windows-desktop/payroll-users.csv
 
 The Windows VM normally maps the Linux share as `Z:\`.
 
+Before testing new Linux-side code from Windows, sync the active repo into the
+VM share:
+
+```bash
+scripts/windows/sync-to-vmshare.sh
+scripts/windows/sync-to-vmshare.sh --apply
+```
+
+The first command is a dry run. The second updates
+`/home/bhavesh/vmshare/access-automation-platform`, which Windows sees as
+`Z:\access-automation-platform`.
+
 Run from Windows PowerShell:
 
 ```powershell

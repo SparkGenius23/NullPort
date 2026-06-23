@@ -228,6 +228,16 @@ dotnet --info</code></pre>
   <pre><code>https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x64.exe</code></pre>
   <p>Also confirm access to the Linux shared folder, for example as
   <code>Z:\</code>.</p>
+  <p>From Linux, refresh the Windows-visible copy before asking the Windows VM to
+  build or run the demo:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+scripts/windows/sync-to-vmshare.sh
+scripts/windows/sync-to-vmshare.sh --apply</code></pre>
+  <p>The first command is a dry run. The applied sync writes to
+  <code>/home/bhavesh/vmshare/access-automation-platform</code>, which the
+  Windows VM sees as <code>Z:\access-automation-platform</code>. The sync
+  excludes git metadata, local secrets, dependency folders, build outputs,
+  caches, and generated evidence.</p>
   <pre><code>cd Z:\access-automation-platform\samples\windows-desktop
 dotnet build .\LegacyAccessAdmin\LegacyAccessAdmin.csproj
 dotnet build .\LegacyAccessSidecar\LegacyAccessSidecar.csproj</code></pre>

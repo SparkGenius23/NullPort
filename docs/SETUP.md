@@ -276,6 +276,20 @@ https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.422/dotnet-sdk-8.0.422-win-x6
 
 Also confirm access to the shared folder, for example `Z:\`.
 
+From Linux, refresh the Windows-visible copy before asking the Windows VM to
+build or run the demo:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
+scripts/windows/sync-to-vmshare.sh
+scripts/windows/sync-to-vmshare.sh --apply
+```
+
+The first command is a dry run. The applied sync writes to
+`/home/bhavesh/vmshare/access-automation-platform`, which the Windows VM sees as
+`Z:\access-automation-platform`. The sync excludes git metadata, local secrets,
+dependency folders, build outputs, caches, and generated evidence.
+
 Build the existing desktop demo:
 
 ```powershell
