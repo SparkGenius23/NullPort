@@ -245,6 +245,17 @@ async function runChecks() {
   await waitForText(`${serviceNowTickets.length} ServiceNow total`);
 
   const activeServiceNow = await evaluate(`(() => {
+    const scrollState = (selector) => {
+      const element = document.querySelector(selector);
+      const style = element ? getComputedStyle(element) : null;
+      return {
+        exists: Boolean(element),
+        overflowY: style?.overflowY || "",
+        maxHeight: style?.maxHeight || "",
+        clientHeight: element?.clientHeight || 0,
+        scrollHeight: element?.scrollHeight || 0,
+      };
+    };
     const rows = Array.from(document.querySelectorAll('[data-testid="servicenow-ticket-row"]')).map((row) => row.innerText);
     return {
       selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
@@ -256,6 +267,7 @@ async function runChecks() {
         ?.parentElement?.innerText || "",
       queueSummary: document.querySelector('[data-testid="servicenow-queue-summary"]')?.innerText || "",
       statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
+      queueScroll: scrollState('[data-testid="servicenow-queue-scroll"]'),
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
     };
   })()`);
@@ -273,6 +285,9 @@ async function runChecks() {
   assert(activeServiceNow.queueSummary.includes("Latest first by ServiceNow created time and incident number."), "ServiceNow queue summary should explain latest-first sorting");
   assert(!/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(activeServiceNow.statusFilterSummary), "Incoming status filters should not list terminal statuses");
   assert(!/Run intake|Run writeback/i.test(activeServiceNow.body), "Dashboard should not expose broad manual intake/writeback controls");
+  assert(activeServiceNow.queueScroll.exists, "ServiceNow queue should render in a bounded scroll panel");
+  assert(activeServiceNow.queueScroll.overflowY === "auto", "ServiceNow queue scroll panel should own vertical overflow");
+  assert(activeServiceNow.queueScroll.maxHeight !== "none", "ServiceNow queue scroll panel should have a maximum height");
 
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {
@@ -338,18 +353,35 @@ async function runChecks() {
   if (latestTicket && latestTrace) {
     await clickByText("Flow Trace");
     await waitForText("Request Journey");
-    const flowTraceState = await evaluate(`(() => ({
-      selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
-      body: document.body.innerText,
-      timelineRows: document.querySelectorAll('[data-testid="flow-trace-timeline-row"]').length,
-      evidenceSummary: document.querySelector('[data-testid="flow-trace-evidence-count"]')?.textContent || "",
-      activeLookup: document.querySelector('[data-testid="flow-trace-active-lookup"]')?.textContent || "",
-    }))()`);
+    const flowTraceState = await evaluate(`(() => {
+      const scrollState = (selector) => {
+        const element = document.querySelector(selector);
+        const style = element ? getComputedStyle(element) : null;
+        return {
+          exists: Boolean(element),
+          overflowY: style?.overflowY || "",
+          maxHeight: style?.maxHeight || "",
+          clientHeight: element?.clientHeight || 0,
+          scrollHeight: element?.scrollHeight || 0,
+        };
+      };
+      return {
+        selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+        body: document.body.innerText,
+        timelineRows: document.querySelectorAll('[data-testid="flow-trace-timeline-row"]').length,
+        requestJourneyScroll: scrollState('[data-testid="flow-trace-request-journey-scroll"]'),
+        evidenceSummary: document.querySelector('[data-testid="flow-trace-evidence-count"]')?.textContent || "",
+        activeLookup: document.querySelector('[data-testid="flow-trace-active-lookup"]')?.textContent || "",
+      };
+    })()`);
     flowTraceScreenshot = await screenshot("aap-ui-flow-trace.png");
     assert(flowTraceState.selectedTab === "Flow Trace", "Flow Trace tab should be selected");
     assert(flowTraceState.activeLookup.includes(latestTicket.number), "Flow Trace should default to the latest ticket");
     assert(flowTraceState.body.includes(latestTicket.number), "Flow Trace should render latest ticket number");
     assert(flowTraceState.timelineRows === latestTrace.timeline.length, "Flow Trace should render the backend-owned timeline");
+    assert(flowTraceState.requestJourneyScroll.exists, "Flow Trace Request Journey should render in a bounded scroll panel");
+    assert(flowTraceState.requestJourneyScroll.overflowY === "auto", "Flow Trace Request Journey should own vertical overflow");
+    assert(flowTraceState.requestJourneyScroll.maxHeight !== "none", "Flow Trace Request Journey should have a maximum height");
     assert(flowTraceState.evidenceSummary.includes(`${latestTrace.evidence.length} artifacts`), "Flow Trace should render evidence artifact count");
     assert(flowTraceState.body.includes("Slack & Writeback"), "Flow Trace should render notification/writeback state");
   }

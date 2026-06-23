@@ -513,87 +513,93 @@ function SlackView({
 
 function SlackAccessRequestTable({ requests }: { requests: SlackAccessRequest[] }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Status</TableHead>
-          <TableHead>Requester</TableHead>
-          <TableHead>ServiceNow</TableHead>
-          <TableHead>Request</TableHead>
-          <TableHead>Updated</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {requests.length ? requests.map((request) => (
-          <TableRow key={request.id}>
-            <TableCell><StatusBadge status={request.status} /></TableCell>
-            <TableCell>
-              <span className="font-medium">{request.user_name || request.user_id || "-"}</span>
-              <div className="text-xs text-muted-foreground">{request.channel_name || request.channel_id || "-"}</div>
-            </TableCell>
-            <TableCell>{request.servicenow_number || request.servicenow_sys_id || "-"}</TableCell>
-            <TableCell>{slackRequestSummary(request)}</TableCell>
-            <TableCell>{formatDate(request.updated_at)}</TableCell>
+    <ScrollPanel size="normal" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Status</TableHead>
+            <TableHead>Requester</TableHead>
+            <TableHead>ServiceNow</TableHead>
+            <TableHead>Request</TableHead>
+            <TableHead>Updated</TableHead>
           </TableRow>
-        )) : <EmptyTableRow colSpan={5} message="No Slack access requests." />}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {requests.length ? requests.map((request) => (
+            <TableRow key={request.id}>
+              <TableCell><StatusBadge status={request.status} /></TableCell>
+              <TableCell>
+                <span className="font-medium">{request.user_name || request.user_id || "-"}</span>
+                <div className="text-xs text-muted-foreground">{request.channel_name || request.channel_id || "-"}</div>
+              </TableCell>
+              <TableCell>{request.servicenow_number || request.servicenow_sys_id || "-"}</TableCell>
+              <TableCell>{slackRequestSummary(request)}</TableCell>
+              <TableCell>{formatDate(request.updated_at)}</TableCell>
+            </TableRow>
+          )) : <EmptyTableRow colSpan={5} message="No Slack access requests." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
 function SlackTicketThreadTable({ threads }: { threads: SlackTicketThread[] }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Ticket</TableHead>
-          <TableHead>Origin</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Channel</TableHead>
-          <TableHead>Thread</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {threads.length ? threads.map((thread) => (
-          <TableRow key={thread.id}>
-            <TableCell className="font-medium">{thread.ticket_number || thread.servicenow_sys_id || "-"}</TableCell>
-            <TableCell>{thread.origin || "-"}</TableCell>
-            <TableCell><StatusBadge status={thread.latest_status || "unknown"} /></TableCell>
-            <TableCell>{thread.channel_id || "-"}</TableCell>
-            <TableCell>{thread.thread_ts || thread.parent_message_ts || "pending"}</TableCell>
+    <ScrollPanel size="normal" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Ticket</TableHead>
+            <TableHead>Origin</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Channel</TableHead>
+            <TableHead>Thread</TableHead>
           </TableRow>
-        )) : <EmptyTableRow colSpan={5} message="No Slack ticket threads." />}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {threads.length ? threads.map((thread) => (
+            <TableRow key={thread.id}>
+              <TableCell className="font-medium">{thread.ticket_number || thread.servicenow_sys_id || "-"}</TableCell>
+              <TableCell>{thread.origin || "-"}</TableCell>
+              <TableCell><StatusBadge status={thread.latest_status || "unknown"} /></TableCell>
+              <TableCell>{thread.channel_id || "-"}</TableCell>
+              <TableCell>{thread.thread_ts || thread.parent_message_ts || "pending"}</TableCell>
+            </TableRow>
+          )) : <EmptyTableRow colSpan={5} message="No Slack ticket threads." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
 function SlackOutboxTable({ items }: { items: SlackOutboxItem[] }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Status</TableHead>
-          <TableHead>Operation</TableHead>
-          <TableHead>Ticket</TableHead>
-          <TableHead>Attempts</TableHead>
-          <TableHead>Error</TableHead>
-          <TableHead>Created</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {items.length ? items.map((item) => (
-          <TableRow key={item.id}>
-            <TableCell><StatusBadge status={item.status} /></TableCell>
-            <TableCell>{item.operation}</TableCell>
-            <TableCell>{item.ticket_number || "-"}</TableCell>
-            <TableCell>{item.attempts}</TableCell>
-            <TableCell className="max-w-[260px] truncate">{item.last_error || "-"}</TableCell>
-            <TableCell>{formatDate(item.created_at)}</TableCell>
+    <ScrollPanel size="normal" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Status</TableHead>
+            <TableHead>Operation</TableHead>
+            <TableHead>Ticket</TableHead>
+            <TableHead>Attempts</TableHead>
+            <TableHead>Error</TableHead>
+            <TableHead>Created</TableHead>
           </TableRow>
-        )) : <EmptyTableRow colSpan={6} message="No Slack outbox items." />}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {items.length ? items.map((item) => (
+            <TableRow key={item.id}>
+              <TableCell><StatusBadge status={item.status} /></TableCell>
+              <TableCell>{item.operation}</TableCell>
+              <TableCell>{item.ticket_number || "-"}</TableCell>
+              <TableCell>{item.attempts}</TableCell>
+              <TableCell className="max-w-[260px] truncate">{item.last_error || "-"}</TableCell>
+              <TableCell>{formatDate(item.created_at)}</TableCell>
+            </TableRow>
+          )) : <EmptyTableRow colSpan={6} message="No Slack outbox items." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
@@ -780,7 +786,7 @@ function FlowTraceContent({ trace }: { trace: FlowTrace }) {
             <CardDescription>Backend-owned timeline from ticket intake through notifications.</CardDescription>
             <CardAction><Badge variant="secondary">{trace.timeline.length} events</Badge></CardAction>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-h-0">
             <FlowTraceTimeline trace={trace} />
           </CardContent>
         </Card>
@@ -793,7 +799,7 @@ function FlowTraceContent({ trace }: { trace: FlowTrace }) {
             <CardDescription>Artifacts uploaded by the bot for this request.</CardDescription>
             <CardAction><Badge variant="outline" data-testid="flow-trace-evidence-count">{trace.evidence.length} artifacts</Badge></CardAction>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-h-0">
             <FlowTraceEvidenceList artifacts={trace.evidence} />
           </CardContent>
         </Card>
@@ -822,24 +828,26 @@ function FlowTraceContent({ trace }: { trace: FlowTrace }) {
 function FlowTraceTimeline({ trace }: { trace: FlowTrace }) {
   if (!trace.timeline.length) return <p className="text-sm text-muted-foreground">No trace events recorded.</p>;
   return (
-    <ol className="flex flex-col gap-2">
-      {trace.timeline.map((event) => (
-        <li
-          key={`${event.source}-${event.ref_id}`}
-          className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[210px_1fr]"
-          data-testid="flow-trace-timeline-row"
-        >
-          <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap gap-1">
-              <Badge variant="outline">{event.source}</Badge>
-              <StatusBadge status={event.event_type} />
+    <ScrollPanel size="trace" className="border bg-background/35 p-2" data-testid="flow-trace-request-journey-scroll">
+      <ol className="flex flex-col gap-2">
+        {trace.timeline.map((event) => (
+          <li
+            key={`${event.source}-${event.ref_id}`}
+            className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[210px_1fr]"
+            data-testid="flow-trace-timeline-row"
+          >
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap gap-1">
+                <Badge variant="outline">{event.source}</Badge>
+                <StatusBadge status={event.event_type} />
+              </div>
+              <span className="text-xs text-muted-foreground">{formatDate(event.created_at)}</span>
             </div>
-            <span className="text-xs text-muted-foreground">{formatDate(event.created_at)}</span>
-          </div>
-          <p className="min-w-0 text-sm">{event.message || event.event_type}</p>
-        </li>
-      ))}
-    </ol>
+            <p className="min-w-0 text-sm">{event.message || event.event_type}</p>
+          </li>
+        ))}
+      </ol>
+    </ScrollPanel>
   );
 }
 
@@ -848,17 +856,19 @@ function FlowTraceResultList({ trace }: { trace: FlowTrace }) {
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Automation Results</h3>
-      <div className="grid gap-2">
-        {trace.automation_results.map((result) => (
-          <div key={result.id} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <StatusBadge status={result.final_status} />
-              <span className="text-xs text-muted-foreground">{formatDate(result.created_at)}</span>
+      <ScrollPanel size="compact" className="bg-background/20 pr-1">
+        <div className="grid gap-2">
+          {trace.automation_results.map((result) => (
+            <div key={result.id} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <StatusBadge status={result.final_status} />
+                <span className="text-xs text-muted-foreground">{formatDate(result.created_at)}</span>
+              </div>
+              <p>{result.message || result.final_status}</p>
             </div>
-            <p>{result.message || result.final_status}</p>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </ScrollPanel>
     </div>
   );
 }
@@ -866,20 +876,22 @@ function FlowTraceResultList({ trace }: { trace: FlowTrace }) {
 function FlowTraceEvidenceList({ artifacts }: { artifacts: FlowTraceEvidence[] }) {
   if (!artifacts.length) return <p className="text-sm text-muted-foreground">No evidence uploaded yet.</p>;
   return (
-    <div className="grid gap-2" data-testid="flow-trace-evidence-list">
-      {artifacts.map((artifact) => (
-        <a
-          key={artifact.id}
-          href={getJobEvidenceContentUrl(artifact.job_id, artifact.id)}
-          target="_blank"
-          rel="noreferrer"
-          className="grid gap-1 rounded-lg border bg-muted/20 p-3 text-sm transition hover:border-primary hover:bg-accent"
-        >
-          <span className="font-medium">{artifact.label || artifact.file_name}</span>
-          <span className="text-xs text-muted-foreground">{artifact.file_name} / {artifact.content_type} / {formatBytes(artifact.size_bytes)}</span>
-        </a>
-      ))}
-    </div>
+    <ScrollPanel size="normal" className="bg-background/20 pr-1" data-testid="flow-trace-evidence-list">
+      <div className="grid gap-2">
+        {artifacts.map((artifact) => (
+          <a
+            key={artifact.id}
+            href={getJobEvidenceContentUrl(artifact.job_id, artifact.id)}
+            target="_blank"
+            rel="noreferrer"
+            className="grid gap-1 rounded-lg border bg-muted/20 p-3 text-sm transition hover:border-primary hover:bg-accent"
+          >
+            <span className="font-medium">{artifact.label || artifact.file_name}</span>
+            <span className="text-xs text-muted-foreground">{artifact.file_name} / {artifact.content_type} / {formatBytes(artifact.size_bytes)}</span>
+          </a>
+        ))}
+      </div>
+    </ScrollPanel>
   );
 }
 
@@ -972,38 +984,40 @@ function QueuesWorkersView({
 
 function WorkerHealthTable({ workers }: { workers: WorkerHealth[] }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Status</TableHead>
-          <TableHead>Worker</TableHead>
-          <TableHead>Type</TableHead>
-          <TableHead>Last Heartbeat</TableHead>
-          <TableHead>Last Run</TableHead>
-          <TableHead>Last Result</TableHead>
-          <TableHead>Error</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {workers.length ? workers.map((worker) => (
-          <TableRow key={worker.id}>
-            <TableCell><StatusBadge status={worker.status} /></TableCell>
-            <TableCell>
-              <span className="font-medium">{worker.worker_name}</span>
-              <div className="text-xs text-muted-foreground">{worker.hostname || "-"} / pid {worker.process_id || "-"}</div>
-            </TableCell>
-            <TableCell>{worker.worker_type}</TableCell>
-            <TableCell>
-              {formatOptionalDate(worker.last_heartbeat_at)}
-              <div className="text-xs text-muted-foreground">{worker.stale_seconds}s stale</div>
-            </TableCell>
-            <TableCell>{formatOptionalDate(worker.last_completed_at || worker.last_started_at)}</TableCell>
-            <TableCell className="max-w-[300px] truncate">{workerResultSummary(worker)}</TableCell>
-            <TableCell className="max-w-[260px] truncate">{worker.last_error || "-"}</TableCell>
+    <ScrollPanel size="normal" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Status</TableHead>
+            <TableHead>Worker</TableHead>
+            <TableHead>Type</TableHead>
+            <TableHead>Last Heartbeat</TableHead>
+            <TableHead>Last Run</TableHead>
+            <TableHead>Last Result</TableHead>
+            <TableHead>Error</TableHead>
           </TableRow>
-        )) : <EmptyTableRow colSpan={7} message="No backend worker heartbeat has been recorded yet." />}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {workers.length ? workers.map((worker) => (
+            <TableRow key={worker.id}>
+              <TableCell><StatusBadge status={worker.status} /></TableCell>
+              <TableCell>
+                <span className="font-medium">{worker.worker_name}</span>
+                <div className="text-xs text-muted-foreground">{worker.hostname || "-"} / pid {worker.process_id || "-"}</div>
+              </TableCell>
+              <TableCell>{worker.worker_type}</TableCell>
+              <TableCell>
+                {formatOptionalDate(worker.last_heartbeat_at)}
+                <div className="text-xs text-muted-foreground">{worker.stale_seconds}s stale</div>
+              </TableCell>
+              <TableCell>{formatOptionalDate(worker.last_completed_at || worker.last_started_at)}</TableCell>
+              <TableCell className="max-w-[300px] truncate">{workerResultSummary(worker)}</TableCell>
+              <TableCell className="max-w-[260px] truncate">{worker.last_error || "-"}</TableCell>
+            </TableRow>
+          )) : <EmptyTableRow colSpan={7} message="No backend worker heartbeat has been recorded yet." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
@@ -1107,33 +1121,35 @@ function ApplicationTable({
   if (loading) return <Skeleton className="h-32 w-full" />;
 
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Application</TableHead>
-          <TableHead>Assigned Bot</TableHead>
-          <TableHead>Runtime</TableHead>
-          <TableHead>Recipes</TableHead>
-          <TableHead>Recent Jobs</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {applications.length ? applications.map((app) => {
-          const assignedBot = String(app.config?.assigned_bot ?? "payroll-bot-01");
-          const bot = agents.find((agent) => agent.name === assignedBot);
-          const appJobs = jobs.filter((job) => job.application_id === app.id);
-          return (
-            <SelectableRow key={app.id} label={`Open ${app.display_name}`} onSelect={() => onOpen(app.id)}>
-              <TableCell className="font-medium">{app.display_name}<div className="text-xs text-muted-foreground">{app.app_key}</div></TableCell>
-              <TableCell>{bot?.name ?? assignedBot}</TableCell>
-              <TableCell>{app.runtime_type}</TableCell>
-              <TableCell>{recipes(app).length}</TableCell>
-              <TableCell>{appJobs.length}</TableCell>
-            </SelectableRow>
-          );
-        }) : <EmptyTableRow colSpan={5} message="No applications registered." />}
-      </TableBody>
-    </Table>
+    <ScrollPanel size="normal" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Application</TableHead>
+            <TableHead>Assigned Bot</TableHead>
+            <TableHead>Runtime</TableHead>
+            <TableHead>Recipes</TableHead>
+            <TableHead>Recent Jobs</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {applications.length ? applications.map((app) => {
+            const assignedBot = String(app.config?.assigned_bot ?? "payroll-bot-01");
+            const bot = agents.find((agent) => agent.name === assignedBot);
+            const appJobs = jobs.filter((job) => job.application_id === app.id);
+            return (
+              <SelectableRow key={app.id} label={`Open ${app.display_name}`} onSelect={() => onOpen(app.id)}>
+                <TableCell className="font-medium">{app.display_name}<div className="text-xs text-muted-foreground">{app.app_key}</div></TableCell>
+                <TableCell>{bot?.name ?? assignedBot}</TableCell>
+                <TableCell>{app.runtime_type}</TableCell>
+                <TableCell>{recipes(app).length}</TableCell>
+                <TableCell>{appJobs.length}</TableCell>
+              </SelectableRow>
+            );
+          }) : <EmptyTableRow colSpan={5} message="No applications registered." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
@@ -1151,35 +1167,37 @@ function JobTable({
   if (loading) return <Skeleton className="h-36 w-full" />;
 
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Status</TableHead>
-          <TableHead>Ticket</TableHead>
-          <TableHead>Bot</TableHead>
-          <TableHead>Recipe</TableHead>
-          <TableHead>User</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>Created</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {jobs.length ? jobs.map((job) => {
-          const app = lookup.applications.get(job.application_id);
-          return (
-            <SelectableRow key={job.id} label={`Open job ${job.id}`} onSelect={() => onOpen(job.id)} data-testid="job-row">
-              <TableCell><StatusBadge status={job.status} /></TableCell>
-              <TableCell>{ticketLabel(job)}</TableCell>
-              <TableCell>{botLabel(job, lookup, app)}</TableCell>
-              <TableCell>{job.recipe_key}</TableCell>
-              <TableCell>{String(job.user_ref.employee_id ?? "")}</TableCell>
-              <TableCell>{String(job.entitlement_ref.role ?? "account")}</TableCell>
-              <TableCell>{formatDate(job.created_at)}</TableCell>
-            </SelectableRow>
-          );
-        }) : <EmptyTableRow colSpan={7} message="No automation jobs queued." />}
-      </TableBody>
-    </Table>
+    <ScrollPanel size="large" className="border bg-background/35">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Status</TableHead>
+            <TableHead>Ticket</TableHead>
+            <TableHead>Bot</TableHead>
+            <TableHead>Recipe</TableHead>
+            <TableHead>User</TableHead>
+            <TableHead>Role</TableHead>
+            <TableHead>Created</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {jobs.length ? jobs.map((job) => {
+            const app = lookup.applications.get(job.application_id);
+            return (
+              <SelectableRow key={job.id} label={`Open job ${job.id}`} onSelect={() => onOpen(job.id)} data-testid="job-row">
+                <TableCell><StatusBadge status={job.status} /></TableCell>
+                <TableCell>{ticketLabel(job)}</TableCell>
+                <TableCell>{botLabel(job, lookup, app)}</TableCell>
+                <TableCell>{job.recipe_key}</TableCell>
+                <TableCell>{String(job.user_ref.employee_id ?? "")}</TableCell>
+                <TableCell>{String(job.entitlement_ref.role ?? "account")}</TableCell>
+                <TableCell>{formatDate(job.created_at)}</TableCell>
+              </SelectableRow>
+            );
+          }) : <EmptyTableRow colSpan={7} message="No automation jobs queued." />}
+        </TableBody>
+      </Table>
+    </ScrollPanel>
   );
 }
 
@@ -1210,31 +1228,37 @@ function BotsView({
           <CardTitle>Bots</CardTitle>
           <CardDescription>Status, capabilities, and current queue match.</CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          {agents.length ? agents.map((agent) => {
-            const matchingQueue = jobs.filter((job) => isQueueStatus(job.status) && botCanRun(agent, job, appById.get(job.application_id))).length;
-            const selected = selectedBot?.id === agent.id;
-            return (
-              <button
-                key={agent.id}
-                className="grid min-h-20 w-full grid-cols-[1fr_auto] gap-2 rounded-lg border bg-card px-3 py-2 text-left transition hover:bg-muted/50 data-[selected=true]:border-primary"
-                data-selected={selected}
-                onClick={() => onSelect(agent.id)}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{agent.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{agent.hostname}</span>
-                  <span className="mt-2 flex flex-wrap gap-1">
-                    {agent.capabilities.map((capability) => <Badge key={capability} variant="outline">{capability}</Badge>)}
-                  </span>
-                </span>
-                <span className="flex flex-col items-end gap-1">
-                  <StatusBadge status={agent.status} />
-                  <span className="text-xs text-muted-foreground">{matchingQueue} queued</span>
-                </span>
-              </button>
-            );
-          }) : <p className="text-sm text-muted-foreground">No bots registered.</p>}
+        <CardContent className="min-h-0">
+          {agents.length ? (
+            <ScrollPanel size="large" className="pr-1">
+              <div className="flex flex-col gap-2">
+                {agents.map((agent) => {
+                  const matchingQueue = jobs.filter((job) => isQueueStatus(job.status) && botCanRun(agent, job, appById.get(job.application_id))).length;
+                  const selected = selectedBot?.id === agent.id;
+                  return (
+                    <button
+                      key={agent.id}
+                      className="grid min-h-20 w-full grid-cols-[1fr_auto] gap-2 rounded-lg border bg-card px-3 py-2 text-left transition hover:bg-muted/50 data-[selected=true]:border-primary"
+                      data-selected={selected}
+                      onClick={() => onSelect(agent.id)}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{agent.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{agent.hostname}</span>
+                        <span className="mt-2 flex flex-wrap gap-1">
+                          {agent.capabilities.map((capability) => <Badge key={capability} variant="outline">{capability}</Badge>)}
+                        </span>
+                      </span>
+                      <span className="flex flex-col items-end gap-1">
+                        <StatusBadge status={agent.status} />
+                        <span className="text-xs text-muted-foreground">{matchingQueue} queued</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </ScrollPanel>
+          ) : <p className="text-sm text-muted-foreground">No bots registered.</p>}
         </CardContent>
       </Card>
 
@@ -1244,7 +1268,7 @@ function BotsView({
           <CardDescription>Supported apps, recipes, live activity, and ticket-linked work.</CardDescription>
           <CardAction>{selectedBot ? <StatusBadge status={selectedBot.status} /> : <Badge variant="outline">No bot</Badge>}</CardAction>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
+        <CardContent className="min-h-0 flex flex-col gap-4">
           {selectedBot ? (
             <>
               <div className="grid gap-3 md:grid-cols-3">
@@ -1359,47 +1383,48 @@ function ServiceNowTicketTable({
           )) : <Badge variant="outline">none</Badge>}
         </div>
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Number</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Writeback</TableHead>
-            <TableHead>Parsed Request</TableHead>
-            <TableHead>Jobs</TableHead>
-            <TableHead>Created</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tickets.length ? tickets.map((ticket) => {
-            const selected = ticket.id === selectedTicketId;
-            return (
-              <TableRow
-                key={ticket.id}
-                aria-selected={selected}
-                aria-label={`Select ticket ${ticket.number}`}
-                className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                data-testid="servicenow-ticket-row"
-                data-state={selected ? "selected" : undefined}
-                onClick={() => onSelect(ticket.id)}
-                onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}
-                tabIndex={0}
-              >
-                <TableCell className="font-medium">{ticket.number}</TableCell>
-                <TableCell><StatusBadge status={ticket.status} /></TableCell>
-                <TableCell><StatusBadge status={ticket.writeback_status} /></TableCell>
-                <TableCell>{parsedSummary(ticket)}</TableCell>
-                <TableCell>{ticket.created_job_ids.length}</TableCell>
-                <TableCell>{formatDate(ticket.created_at)}</TableCell>
-              </TableRow>
-            );
-          }) : <EmptyTableRow colSpan={6} message={emptyServiceNowQueueMessage(queueFilter)} />}
-        </TableBody>
-      </Table>
+      <ScrollPanel size="large" className="border bg-background/35" data-testid="servicenow-queue-scroll">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Number</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Writeback</TableHead>
+              <TableHead>Parsed Request</TableHead>
+              <TableHead>Jobs</TableHead>
+              <TableHead>Created</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tickets.length ? tickets.map((ticket) => {
+              const selected = ticket.id === selectedTicketId;
+              return (
+                <TableRow
+                  key={ticket.id}
+                  aria-selected={selected}
+                  aria-label={`Select ticket ${ticket.number}`}
+                  className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  data-testid="servicenow-ticket-row"
+                  data-state={selected ? "selected" : undefined}
+                  onClick={() => onSelect(ticket.id)}
+                  onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}
+                  tabIndex={0}
+                >
+                  <TableCell className="font-medium">{ticket.number}</TableCell>
+                  <TableCell><StatusBadge status={ticket.status} /></TableCell>
+                  <TableCell><StatusBadge status={ticket.writeback_status} /></TableCell>
+                  <TableCell>{parsedSummary(ticket)}</TableCell>
+                  <TableCell>{ticket.created_job_ids.length}</TableCell>
+                  <TableCell>{formatDate(ticket.created_at)}</TableCell>
+                </TableRow>
+              );
+            }) : <EmptyTableRow colSpan={6} message={emptyServiceNowQueueMessage(queueFilter)} />}
+          </TableBody>
+        </Table>
+      </ScrollPanel>
     </div>
   );
 }
-
 function ServiceNowTicketDetail({
   ticket,
   jobs,
@@ -1457,16 +1482,18 @@ function RequestList({ requests }: { requests: Array<Record<string, unknown>> })
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Parsed Requests</h3>
-      <div className="grid gap-2">
-        {requests.map((request, index) => (
-          <div key={`${request.employee_id ?? index}-${request.attachment_row ?? index}`} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm md:grid-cols-[1fr_1fr_1fr_auto]">
-            <Info label="Employee" value={String(request.employee_id ?? "")} />
-            <Info label="Action" value={String(request.action ?? "")} />
-            <Info label="Role" value={String(request.role ?? "account")} />
-            <StatusBadge status={String(request.recipe_key ?? "recipe")} />
-          </div>
-        ))}
-      </div>
+      <ScrollPanel size="compact" className="bg-background/20 pr-1">
+        <div className="grid gap-2">
+          {requests.map((request, index) => (
+            <div key={`${request.employee_id ?? index}-${request.attachment_row ?? index}`} className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm md:grid-cols-[1fr_1fr_1fr_auto]">
+              <Info label="Employee" value={String(request.employee_id ?? "")} />
+              <Info label="Action" value={String(request.action ?? "")} />
+              <Info label="Role" value={String(request.role ?? "account")} />
+              <StatusBadge status={String(request.recipe_key ?? "recipe")} />
+            </div>
+          ))}
+        </div>
+      </ScrollPanel>
     </div>
   );
 }
@@ -1475,14 +1502,16 @@ function AttachmentList({ attachments }: { attachments: Array<Record<string, unk
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Request Attachments</h3>
-      <div className="grid gap-2">
-        {attachments.map((attachment, index) => (
-          <div key={String(attachment.sys_id ?? index)} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
-            <span className="min-w-0 truncate font-medium">{String(attachment.file_name ?? "attachment")}</span>
-            <Badge variant="outline">{formatBytes(Number(attachment.size_bytes ?? 0))}</Badge>
-          </div>
-        ))}
-      </div>
+      <ScrollPanel size="compact" className="bg-background/20 pr-1">
+        <div className="grid gap-2">
+          {attachments.map((attachment, index) => (
+            <div key={String(attachment.sys_id ?? index)} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
+              <span className="min-w-0 truncate font-medium">{String(attachment.file_name ?? "attachment")}</span>
+              <Badge variant="outline">{formatBytes(Number(attachment.size_bytes ?? 0))}</Badge>
+            </div>
+          ))}
+        </div>
+      </ScrollPanel>
     </div>
   );
 }
@@ -1595,17 +1624,19 @@ function RecipeList({ recipes }: { recipes: Array<Record<string, unknown>> }) {
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Recipes</h3>
-      <div className="grid gap-2 md:grid-cols-2">
-        {recipes.map((recipe) => (
-          <div key={String(recipe.key)} className="rounded-lg border bg-muted/25 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <span className="font-medium">{String(recipe.label ?? recipe.key)}</span>
-              {recipe.requires_confirmation ? <Badge variant="secondary">CONFIRM</Badge> : <Badge variant="outline">standard</Badge>}
+      <ScrollPanel size="compact" className="bg-background/20 pr-1">
+        <div className="grid gap-2 md:grid-cols-2">
+          {recipes.map((recipe) => (
+            <div key={String(recipe.key)} className="rounded-lg border bg-muted/25 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium">{String(recipe.label ?? recipe.key)}</span>
+                {recipe.requires_confirmation ? <Badge variant="secondary">CONFIRM</Badge> : <Badge variant="outline">standard</Badge>}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">{String(recipe.key)}</p>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{String(recipe.key)}</p>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </ScrollPanel>
     </div>
   );
 }
@@ -1680,28 +1711,30 @@ function EvidenceTable({ artifacts, loading }: { artifacts: EvidenceArtifact[]; 
           ))}
         </div>
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>File</TableHead>
-            <TableHead>Label</TableHead>
-            <TableHead>Size</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead>SHA-256</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {artifacts.map((artifact) => (
-            <TableRow key={artifact.id}>
-              <TableCell className="font-medium">{artifact.file_name}</TableCell>
-              <TableCell>{artifact.label || "screenshot"}</TableCell>
-              <TableCell>{formatBytes(artifact.size_bytes)}</TableCell>
-              <TableCell>{artifact.content_type}</TableCell>
-              <TableCell className="max-w-[220px] truncate">{artifact.sha256}</TableCell>
+      <ScrollPanel size="normal" className="border bg-background/35">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>File</TableHead>
+              <TableHead>Label</TableHead>
+              <TableHead>Size</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>SHA-256</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {artifacts.map((artifact) => (
+              <TableRow key={artifact.id}>
+                <TableCell className="font-medium">{artifact.file_name}</TableCell>
+                <TableCell>{artifact.label || "screenshot"}</TableCell>
+                <TableCell>{formatBytes(artifact.size_bytes)}</TableCell>
+                <TableCell>{artifact.content_type}</TableCell>
+                <TableCell className="max-w-[220px] truncate">{artifact.sha256}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollPanel>
     </div>
   );
 }
@@ -1773,24 +1806,26 @@ function Timeline({ rows }: { rows: TimelineRow[] }) {
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Timeline</h3>
-      <ol className="flex flex-col gap-2">
-        {compactedRows.map((row) => (
-          <li
-            key={row.id}
-            className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[180px_1fr] sm:gap-3"
-            data-testid="timeline-row"
-          >
-            <div className="flex flex-col gap-1">
-              <div className="flex flex-wrap gap-1">
-                <StatusBadge status={row.type} />
-                {row.count > 1 ? <Badge variant="outline" data-testid="timeline-repeat-count">x{row.count}</Badge> : null}
+      <ScrollPanel size="large" className="border bg-background/35 p-2">
+        <ol className="flex flex-col gap-2">
+          {compactedRows.map((row) => (
+            <li
+              key={row.id}
+              className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[180px_1fr] sm:gap-3"
+              data-testid="timeline-row"
+            >
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap gap-1">
+                  <StatusBadge status={row.type} />
+                  {row.count > 1 ? <Badge variant="outline" data-testid="timeline-repeat-count">x{row.count}</Badge> : null}
+                </div>
+                <span className="text-xs text-muted-foreground">{formatTimelineRange(row)}</span>
               </div>
-              <span className="text-xs text-muted-foreground">{formatTimelineRange(row)}</span>
-            </div>
-            <p className="min-w-0 text-sm">{row.message || row.type}</p>
-          </li>
-        ))}
-      </ol>
+              <p className="min-w-0 text-sm">{row.message || row.type}</p>
+            </li>
+          ))}
+        </ol>
+      </ScrollPanel>
     </div>
   );
 }
@@ -1818,17 +1853,19 @@ function MiniJobList({ title, jobs }: { title: string; jobs: Job[] }) {
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">{title}</h3>
       {jobs.length ? (
-        <div className="grid gap-2">
-          {jobs.map((job) => (
-            <div key={job.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-2 rounded-lg border bg-muted/20 p-2 text-sm">
-              <StatusBadge status={job.status} />
-              <span className="min-w-0 truncate">
-                {ticketLabel(job)} · {String(job.user_ref.employee_id ?? "")} · {job.recipe_key}
-              </span>
-              <span className="text-xs text-muted-foreground">{formatDate(job.created_at)}</span>
-            </div>
-          ))}
-        </div>
+        <ScrollPanel size="compact" className="bg-background/20 pr-1">
+          <div className="grid gap-2">
+            {jobs.map((job) => (
+              <div key={job.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-2 rounded-lg border bg-muted/20 p-2 text-sm">
+                <StatusBadge status={job.status} />
+                <span className="min-w-0 truncate">
+                  {ticketLabel(job)} · {String(job.user_ref.employee_id ?? "")} · {job.recipe_key}
+                </span>
+                <span className="text-xs text-muted-foreground">{formatDate(job.created_at)}</span>
+              </div>
+            ))}
+          </div>
+        </ScrollPanel>
       ) : (
         <p className="text-sm text-muted-foreground">None.</p>
       )}
@@ -1929,6 +1966,37 @@ function QueueCounts({
         {!visibleRows.length && !hiddenCount && !focusLabel ? <Badge variant="outline">{emptyLabel}</Badge> : null}
         {!visibleRows.length && !hiddenCount && focusLabel ? <Badge variant="outline">{emptyLabel}</Badge> : null}
       </div>
+    </div>
+  );
+}
+
+type ScrollPanelSize = "compact" | "normal" | "large" | "trace";
+
+const SCROLL_PANEL_SIZE_CLASS: Record<ScrollPanelSize, string> = {
+  compact: "max-h-64",
+  normal: "max-h-[min(34rem,58vh)]",
+  large: "max-h-[min(42rem,64vh)]",
+  trace: "max-h-[min(48rem,68vh)]"
+};
+
+function ScrollPanel({
+  children,
+  className = "",
+  size = "normal",
+  "data-testid": dataTestId
+}: {
+  children: ReactNode;
+  className?: string;
+  size?: ScrollPanelSize;
+  "data-testid"?: string;
+}) {
+  return (
+    <div
+      className={`scroll-panel min-h-0 overflow-auto rounded-lg ${SCROLL_PANEL_SIZE_CLASS[size]} ${className}`.trim()}
+      data-scroll-panel="true"
+      data-testid={dataTestId}
+    >
+      {children}
     </div>
   );
 }

@@ -87,3 +87,20 @@ button,
 [data-slot="button"]:not(:disabled):hover {
   border-color: var(--primary);
 }
+
+.scroll-panel {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.scroll-panel [data-slot="table-container"] {
+  overflow: visible;
+}
+
+.scroll-panel [data-slot="table-head"] {
+  background: var(--card);
+  box-shadow: 0 1px 0 color-mix(in oklch, var(--border), transparent 25%);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
