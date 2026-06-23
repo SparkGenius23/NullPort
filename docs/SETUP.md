@@ -113,6 +113,11 @@ In the UI:
    historical terminal tickets.
 6. Select a ticket to see intake, job, evidence, and writeback events.
 
+The ServiceNow worker summary also foregrounds active work: intake shows
+`incoming`, writeback shows `pending`, and bot jobs show `active`. Terminal
+history is collapsed into a hidden-terminal count so old closed/escalated tickets
+do not look like new queue work.
+
 Run a headless dashboard smoke check after frontend changes:
 
 ```bash

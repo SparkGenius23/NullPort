@@ -99,6 +99,17 @@ const SERVICE_NOW_TERMINAL_STATUSES = [
   "duplicate",
   "ignored"
 ];
+const SERVICE_NOW_WRITEBACK_TERMINAL_STATUSES = ["complete", "completed", "closed", "escalated"];
+const BOT_JOB_TERMINAL_STATUSES = [
+  "already_absent",
+  "already_present",
+  "cancelled",
+  "canceled",
+  "escalated",
+  "failed",
+  "succeeded",
+  "technical_error"
+];
 const DEFAULT_SERVICE_NOW_QUEUE_FILTER: ServiceNowQueueFilter = { mode: "incoming", statuses: [] };
 const LOCAL_STORAGE_KEYS = {
   activeTab: "aap.dashboard.activeTab",
@@ -565,9 +576,27 @@ function QueuesWorkersView({
             <Info label="ServiceNow Config" value={configured ? "configured" : "missing_config"} />
           </div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <QueueCounts title="service_now_intake" counts={serviceNowIntakeQueue} />
-            <QueueCounts title="service_now_writeback" counts={serviceNowWritebackQueue} />
-            <QueueCounts title="bot_job_queue" counts={botJobQueue} />
+            <QueueCounts
+              title="service_now_intake"
+              counts={serviceNowIntakeQueue}
+              focusLabel="incoming"
+              hiddenStatuses={SERVICE_NOW_TERMINAL_STATUSES}
+              emptyLabel="no incoming work"
+            />
+            <QueueCounts
+              title="service_now_writeback"
+              counts={serviceNowWritebackQueue}
+              focusLabel="pending"
+              hiddenStatuses={SERVICE_NOW_WRITEBACK_TERMINAL_STATUSES}
+              emptyLabel="no pending writeback"
+            />
+            <QueueCounts
+              title="bot_job_queue"
+              counts={botJobQueue}
+              focusLabel="active"
+              hiddenStatuses={BOT_JOB_TERMINAL_STATUSES}
+              emptyLabel="no active jobs"
+            />
             <QueueCounts title="slack_outbox" counts={slackOutboxCounts} />
           </div>
           <div className="lg:col-span-2">
@@ -684,9 +713,27 @@ function ServiceNowPanel({
           <Info label="Query" value={query || "Not configured"} />
         </div>
         <div className="grid gap-3 md:grid-cols-3">
-          <QueueCounts title="service_now_intake" counts={serviceNowIntakeQueue} />
-          <QueueCounts title="service_now_writeback" counts={serviceNowWritebackQueue} />
-          <QueueCounts title="bot_job_queue" counts={botJobQueue} />
+          <QueueCounts
+            title="service_now_intake"
+            counts={serviceNowIntakeQueue}
+            focusLabel="incoming"
+            hiddenStatuses={SERVICE_NOW_TERMINAL_STATUSES}
+            emptyLabel="no incoming work"
+          />
+          <QueueCounts
+            title="service_now_writeback"
+            counts={serviceNowWritebackQueue}
+            focusLabel="pending"
+            hiddenStatuses={SERVICE_NOW_WRITEBACK_TERMINAL_STATUSES}
+            emptyLabel="no pending writeback"
+          />
+          <QueueCounts
+            title="bot_job_queue"
+            counts={botJobQueue}
+            focusLabel="active"
+            hiddenStatuses={BOT_JOB_TERMINAL_STATUSES}
+            emptyLabel="no active jobs"
+          />
         </div>
         <div className="lg:col-span-2">
           <ServiceNowActions configured={configured} />
@@ -1412,15 +1459,37 @@ function Info({ label, value }: { label: string; value: string }) {
   );
 }
 
-function QueueCounts({ title, counts }: { title: string; counts: Record<string, number> }) {
+function QueueCounts({
+  title,
+  counts,
+  focusLabel,
+  hiddenStatuses = [],
+  emptyLabel = "empty",
+  hiddenLabel = "terminal hidden"
+}: {
+  title: string;
+  counts: Record<string, number>;
+  focusLabel?: string;
+  hiddenStatuses?: string[];
+  emptyLabel?: string;
+  hiddenLabel?: string;
+}) {
   const rows = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
+  const hidden = new Set(hiddenStatuses);
+  const visibleRows = rows.filter(([status]) => !hidden.has(status));
+  const visibleCount = visibleRows.reduce((total, [, count]) => total + count, 0);
+  const hiddenCount = rows.filter(([status]) => hidden.has(status)).reduce((total, [, count]) => total + count, 0);
   return (
     <div className="rounded-lg border bg-muted/20 p-3">
       <h3 className="text-sm font-medium">{title}</h3>
       <div className="mt-2 flex flex-wrap gap-2">
-        {rows.length ? rows.map(([status, count]) => (
+        {focusLabel ? <Badge variant={visibleCount ? "secondary" : "outline"}>{focusLabel}: {visibleCount}</Badge> : null}
+        {visibleRows.length ? visibleRows.map(([status, count]) => (
           <Badge key={status} variant="outline">{status}: {count}</Badge>
-        )) : <Badge variant="outline">empty</Badge>}
+        )) : null}
+        {hiddenCount ? <Badge variant="outline">{hiddenLabel}: {hiddenCount}</Badge> : null}
+        {!visibleRows.length && !hiddenCount && !focusLabel ? <Badge variant="outline">{emptyLabel}</Badge> : null}
+        {!visibleRows.length && !hiddenCount && focusLabel ? <Badge variant="outline">{emptyLabel}</Badge> : null}
       </div>
     </div>
   );

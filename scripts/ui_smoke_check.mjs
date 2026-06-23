@@ -177,6 +177,9 @@ async function runChecks() {
       selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
       body: document.body.innerText,
       rows,
+      intakeSummary: Array.from(document.querySelectorAll("h3"))
+        .find((item) => (item.textContent || "").trim() === "service_now_intake")
+        ?.parentElement?.innerText || "",
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
     };
   })()`);
@@ -185,6 +188,8 @@ async function runChecks() {
   assert(!activeServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "Incoming ServiceNow table should hide closed/escalated/parse_failed rows");
   assert(!activeServiceNow.queueFilter || activeServiceNow.queueFilter.mode === "incoming", "Incoming ServiceNow filter should be the default queue mode");
   assert(new RegExp(`Bot Queue\\s+${expectedQueuedJobs}\\b`).test(activeServiceNow.body), "Top Bot Queue metric should match backend worker queue status");
+  assert(/\bincoming:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should foreground incoming count");
+  assert(!/\bclosed:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should hide terminal closed buckets");
 
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {

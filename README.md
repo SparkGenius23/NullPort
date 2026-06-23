@@ -322,6 +322,7 @@ incidents too.
 The dashboard shows:
 
 - ServiceNow connection and queue status.
+- Incoming ServiceNow work first, with closed/escalated/parse_failed history hidden unless `All` is selected.
 - Intake and writeback controls.
 - Synced ServiceNow tickets and parsed request rows.
 - Created automation jobs.
