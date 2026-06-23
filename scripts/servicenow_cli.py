@@ -859,6 +859,42 @@ def build_payroll_request_attachment(row: dict[str, str], attachment_format: str
     raise ServiceNowCliError(f"unsupported attachment format {attachment_format!r}")
 
 
+def parse_structured_request_fields(text: str) -> dict[str, str]:
+    best_fields: dict[str, str] = {}
+    for line in text.splitlines():
+        if "IAM POC | " not in line:
+            continue
+        _, structured = line.split("IAM POC | ", 1)
+        fields: dict[str, str] = {}
+        for part in structured.split(" | "):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            fields[key.strip()] = value.strip()
+        if len(fields) > len(best_fields):
+            best_fields = fields
+    return best_fields
+
+
+def payroll_request_row_from_incident(record: dict[str, Any]) -> dict[str, str]:
+    fields = parse_structured_request_fields(
+        "\n".join(
+            [
+                str(record.get("short_description") or ""),
+                str(record.get("description") or ""),
+            ]
+        )
+    )
+    if fields.get("app") != "payroll_management":
+        number = record.get("number") or record.get("sys_id") or "incident"
+        raise ServiceNowCliError(f"{number} does not look like a payroll_management IAM POC ticket")
+    missing = [key for key in ("employee", "action", "target_bot", "requested_by", "scenario") if not fields.get(key)]
+    if missing:
+        number = record.get("number") or record.get("sys_id") or "incident"
+        raise ServiceNowCliError(f"{number} is missing structured payroll field(s): {', '.join(missing)}")
+    return {key: str(fields.get(key, "")) for key in PAYROLL_REQUEST_COLUMNS}
+
+
 def build_mainframe_request_attachment(row: dict[str, str], attachment_format: str) -> tuple[str, bytes]:
     if attachment_format == "csv":
         return "mainframe-request.csv", build_request_csv([row], MAINFRAME_REQUEST_COLUMNS)
@@ -987,6 +1023,55 @@ def cmd_create_payroll_ticket(client: ServiceNowClient, args: argparse.Namespace
         print(f"Created payroll incident {result.get('number')} sys_id={result.get('sys_id')}")
         print(f"Uploaded request attachment {attachment.get('file_name', attachment_name)} sys_id={attachment.get('sys_id')}")
         print(payload["short_description"])
+
+
+def cmd_repair_payroll_attachment(client: ServiceNowClient, args: argparse.Namespace) -> None:
+    sys_id = client.resolve_record_ref("incident", args.record)
+    record_data = client.get_record("incident", sys_id, "number,sys_id,short_description,description")
+    record = record_data.get("result", {})
+    request_row = payroll_request_row_from_incident(record)
+    attachment_name, attachment_content = build_payroll_request_attachment(request_row, args.attachment_format)
+
+    attachment_data = client.list_attachments("incident", sys_id, args.limit)
+    existing = [
+        attachment
+        for attachment in attachment_data.get("result", [])
+        if attachment.get("file_name") == attachment_name
+    ]
+    if existing and not args.force:
+        result = {
+            "incident": record,
+            "attachment": existing[0],
+            "request": request_row,
+            "repaired": False,
+            "message": f"{attachment_name} already exists; pass --force to upload another copy",
+        }
+        if args.json:
+            print(compact_json(result))
+        else:
+            print(result["message"])
+        return
+
+    uploaded_data = client.upload_attachment_bytes(
+        "incident",
+        str(sys_id),
+        attachment_name,
+        attachment_content,
+    )
+    uploaded = uploaded_data.get("result", {})
+    result = {
+        "incident": record,
+        "attachment": uploaded,
+        "request": request_row,
+        "repaired": True,
+    }
+    if args.json:
+        print(compact_json(result))
+        return
+    print(
+        f"Uploaded {uploaded.get('file_name', attachment_name)} to "
+        f"{record.get('number', sys_id)} attachment_sys_id={uploaded.get('sys_id')}"
+    )
 
 
 def cmd_suggest_payroll_tickets(args: argparse.Namespace) -> None:
@@ -1281,6 +1366,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     payroll.add_argument("--json", action="store_true")
     payroll.set_defaults(func=cmd_create_payroll_ticket)
+
+    repair_payroll = sub.add_parser(
+        "repair-payroll-attachment",
+        help="Regenerate and upload a missing payroll request workbook for an IAM POC incident",
+    )
+    repair_payroll.add_argument("record", help="Incident number or sys_id, e.g. INC0010037")
+    repair_payroll.add_argument(
+        "--attachment-format",
+        choices=["xlsx", "csv"],
+        default="xlsx",
+        help="Request attachment format uploaded to the incident",
+    )
+    repair_payroll.add_argument("--limit", type=int, default=20, help="Attachment list limit when checking for existing files")
+    repair_payroll.add_argument("--force", action="store_true", help="Upload even if the request attachment already exists")
+    repair_payroll.add_argument("--json", action="store_true")
+    repair_payroll.set_defaults(func=cmd_repair_payroll_attachment)
 
     mainframe = sub.add_parser("create-mainframe-ticket", help="Create an IAM POC mainframe incident with a request workbook from demo data")
     mainframe.add_argument(

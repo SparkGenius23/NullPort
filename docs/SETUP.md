@@ -84,6 +84,8 @@ scripts/servicenow_cli.py list
 The CLI defaults to a 90 second HTTP timeout because ServiceNow PDI incident
 creation plus attachment upload can be slow. If a create call times out, check
 recent incidents before retrying so you do not create duplicate demo tickets.
+If an incident was created without its payroll workbook, repair it with
+`scripts/servicenow_cli.py repair-payroll-attachment INC0010037`.
 
 The new backend defaults to the same initial PDI ticket query:
 

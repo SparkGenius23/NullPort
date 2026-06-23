@@ -305,6 +305,13 @@ By default, `create-payroll-ticket` uploads `payroll-request.xlsx`. The backend
 prefers supported attachments and falls back to structured ticket text only when
 no supported attachment is available.
 
+If a slow ServiceNow PDI call creates an incident but times out before attachment
+upload, repair it without creating a duplicate:
+
+```bash
+scripts/servicenow_cli.py repair-payroll-attachment INC0010037
+```
+
 Clean demo incidents from ServiceNow:
 
 ```bash
