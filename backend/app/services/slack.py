@@ -447,8 +447,14 @@ async def confirm_access_request(
     *,
     settings: Settings | None = None,
 ) -> SlackAccessRequest:
-    row = await get_access_request(session, request_id)
+    result = await session.execute(
+        select(SlackAccessRequest).where(SlackAccessRequest.id == request_id).with_for_update()
+    )
+    row = result.scalar_one_or_none()
+    if not row:
+        raise NotFoundError(f"Slack access request '{request_id}' not found")
     if row.status in {
+        SlackAccessRequestStatus.CONFIRMED.value,
         SlackAccessRequestStatus.SERVICENOW_CREATED.value,
         SlackAccessRequestStatus.INTAKE_SYNCED.value,
         SlackAccessRequestStatus.JOB_QUEUED.value,
@@ -669,6 +675,19 @@ async def refresh_access_request_from_ticket(session: AsyncSession, row: SlackAc
     return previous_status != row.status or previous_job_ids != list(row.created_job_ids or [])
 
 
+async def refresh_access_requests_for_ticket(session: AsyncSession, ticket: ServiceNowTicket) -> bool:
+    result = await session.execute(
+        select(SlackAccessRequest).where(
+            (SlackAccessRequest.servicenow_number == ticket.number)
+            | (SlackAccessRequest.servicenow_sys_id == ticket.sys_id)
+        )
+    )
+    changed = False
+    for row in result.scalars():
+        changed = await refresh_access_request_from_ticket(session, row) or changed
+    return changed
+
+
 async def get_ticket_by_number(session: AsyncSession, ticket_number: str) -> ServiceNowTicket:
     result = await session.execute(select(ServiceNowTicket).where(ServiceNowTicket.number == ticket_number))
     ticket = result.scalar_one_or_none()
@@ -741,6 +760,7 @@ async def enqueue_ticket_event_milestone(
     *,
     settings: Settings | None = None,
 ) -> None:
+    await refresh_access_requests_for_ticket(session, ticket)
     if event.event_type == "synced":
         return
     try:

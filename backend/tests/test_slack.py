@@ -33,6 +33,10 @@ def test_slack_confirm_creates_servicenow_ticket_and_correlates_job():
     anyio.run(_slack_confirm_creates_servicenow_ticket_and_correlates_job)
 
 
+def test_slack_confirm_is_idempotent_while_request_is_in_progress():
+    anyio.run(_slack_confirm_is_idempotent_while_request_is_in_progress)
+
+
 def test_slack_outbox_posts_parent_and_updates_thread():
     anyio.run(_slack_outbox_posts_parent_and_updates_thread)
 
@@ -47,6 +51,10 @@ def test_slack_job_events_only_emit_major_milestones():
 
 def test_slack_access_request_list_reconciles_closed_ticket():
     anyio.run(_slack_access_request_list_reconciles_closed_ticket)
+
+
+def test_slack_ticket_event_reconciles_closed_access_request():
+    anyio.run(_slack_ticket_event_reconciles_closed_access_request)
 
 
 def test_slack_request_option_modal_hides_routing_internals():
@@ -173,6 +181,43 @@ async def _slack_confirm_creates_servicenow_ticket_and_correlates_job():
         assert len(jobs) == 1
         assert jobs[0].source_ref["request_source"] == "slack"
         assert jobs[0].source_ref["slack_request_id"] == request.id
+
+
+async def _slack_confirm_is_idempotent_while_request_is_in_progress():
+    async with test_session() as session:
+        settings = Settings(
+            servicenow_instance_url="https://dev.example.service-now.com",
+            servicenow_username="admin",
+            servicenow_password="secret",
+            servicenow_table="incident",
+            slack_allowed_requester_ids="U1",
+        )
+        request = await slack.create_access_request(
+            session,
+            context=slack.SlackContext(workspace_id="T1", channel_id="C1", user_id="U1", user_name="Bhavesh"),
+            fields={
+                "app": "payroll_management",
+                "employee": "E1007",
+                "email": "e1007@example.test",
+                "action": "grant",
+                "role": "Payroll Viewer",
+                "reason": "demo access",
+            },
+            settings=settings,
+        )
+        request.status = "confirmed"
+        request.confirmation_status = "confirmed"
+        session.add(request)
+        await session.commit()
+
+        with respx.mock(assert_all_called=True):
+            confirmed = await slack.confirm_access_request(session, request.id, settings=settings)
+
+        tickets = list((await session.execute(select(ServiceNowTicket))).scalars())
+        assert confirmed.id == request.id
+        assert confirmed.status == "confirmed"
+        assert confirmed.servicenow_number == ""
+        assert tickets == []
 
 
 async def _slack_outbox_posts_parent_and_updates_thread():
@@ -322,6 +367,57 @@ async def _slack_access_request_list_reconciles_closed_ticket():
 
         assert rows[0].id == request.id
         assert rows[0].status == "completed"
+
+
+async def _slack_ticket_event_reconciles_closed_access_request():
+    async with test_session() as session:
+        request = SlackAccessRequest(
+            status="job_queued",
+            workspace_id="T1",
+            channel_id="C1",
+            user_id="U1",
+            user_name="Bhavesh",
+            servicenow_number="INC0090006",
+            servicenow_sys_id="closed456",
+            created_job_ids=["job1"],
+            normalized_payload={
+                "app_key": "payroll_management",
+                "employee_id": "E1007",
+                "action": "grant",
+                "role": "Payroll Viewer",
+            },
+        )
+        ticket = ServiceNowTicket(
+            number="INC0090006",
+            sys_id="closed456",
+            table_name="incident",
+            short_description="IAM POC payroll request",
+            status="closed",
+            writeback_status="complete",
+            created_job_ids=["job1"],
+        )
+        session.add_all([request, ticket])
+        await session.flush()
+        event = ServiceNowTicketEvent(
+            ticket_id=ticket.id,
+            event_type="closed",
+            message="ServiceNow ticket closed",
+            payload={"state": "Resolved"},
+        )
+        session.add(event)
+        await session.flush()
+
+        await slack.enqueue_ticket_event_milestone(
+            session,
+            ticket,
+            event,
+            settings=Settings(slack_bot_token="", slack_live_feed_channel_id=""),
+        )
+        await session.commit()
+
+        refreshed = await session.get(SlackAccessRequest, request.id)
+        assert refreshed is not None
+        assert refreshed.status == "completed"
 
 
 async def _slack_request_option_modal_hides_routing_internals():

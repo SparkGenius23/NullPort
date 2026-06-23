@@ -44,6 +44,38 @@ def build_preview_blocks(request: Any) -> list[dict[str, Any]]:
     ]
 
 
+def confirm_progress_text(request_id: str) -> str:
+    return (
+        f"Creating ServiceNow ticket for Slack access request `{request_id}`. "
+        "The request was accepted; please do not submit it again."
+    )
+
+
+def confirm_result_text(request: Any) -> str:
+    ticket_ref = request.servicenow_number or request.servicenow_sys_id
+    if ticket_ref:
+        return (
+            f"ServiceNow ticket `{ticket_ref}` is tracking Slack access request `{request.id}`. "
+            f"Status: `{request.status}`."
+        )
+    if request.status == "confirmed":
+        return (
+            f"Slack access request `{request.id}` is already confirmed and ServiceNow ticket creation is in progress."
+        )
+    return f"Slack access request `{request.id}` status: `{request.status}`."
+
+
+def friendly_slack_error(exc: Exception) -> str:
+    message = str(exc)
+    if "files:read" in message:
+        return (
+            "Slack upload intake needs the Bot Token Scope `files:read`. "
+            "Add that scope in the Slack app OAuth settings, reinstall the app to the workspace, "
+            "restart the Slack socket worker, then retry `/aap request excel`."
+        )
+    return f"Request failed: {message}"
+
+
 def request_modal(trigger_channel_id: str, options: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "type": "modal",
@@ -301,7 +333,7 @@ async def run_socket_mode() -> None:
                     await respond(f"Unknown `/aap` command `{command}`.\n\n{await slack.help_text()}")
             except Exception as exc:
                 LOGGER.exception("Slack command failed")
-                await respond(f"Request failed: {exc}")
+                await respond(friendly_slack_error(exc))
 
     @app.event("app_mention")
     async def handle_app_mention(event, say):
@@ -386,23 +418,20 @@ async def run_socket_mode() -> None:
                 )
             except Exception as exc:
                 LOGGER.exception("Slack Excel modal failed")
-                await client.chat_postEphemeral(channel=channel_id, user=user_id, text=f"Excel request failed: {exc}")
+                await client.chat_postEphemeral(channel=channel_id, user=user_id, text=friendly_slack_error(exc))
 
     @app.action("aap_confirm_request")
     async def handle_confirm(ack, body, respond):
         await ack()
         value = body.get("actions", [{}])[0].get("value", "")
+        await respond(text=confirm_progress_text(str(value)), replace_original=True)
         async with AsyncSessionLocal() as session:
             try:
                 request = await slack.confirm_access_request(session, str(value), settings=settings)
-                text = (
-                    f"Created ServiceNow ticket `{request.servicenow_number or request.servicenow_sys_id}` "
-                    f"for Slack access request `{request.id}`. Status: `{request.status}`."
-                )
-                await respond(text=text, replace_original=True)
+                await respond(text=confirm_result_text(request), replace_original=True)
             except Exception as exc:
                 LOGGER.exception("Slack confirm failed")
-                await respond(text=f"Could not create ServiceNow ticket: {exc}", replace_original=False)
+                await respond(text=f"Could not create ServiceNow ticket: {exc}", replace_original=True)
 
     @app.action("aap_cancel_request")
     async def handle_cancel(ack, body, respond):
