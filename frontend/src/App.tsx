@@ -1380,25 +1380,64 @@ function TextArtifactPreview({ artifact, url }: { artifact: EvidenceArtifact; ur
   );
 }
 
-function Timeline({ rows }: { rows: Array<{ id: string; type: string; message: string; at: string }> }) {
-  if (!rows.length) return <p className="text-sm text-muted-foreground">No events recorded.</p>;
+type TimelineRow = {
+  id: string;
+  type: string;
+  message: string;
+  at: string;
+};
+
+type CompactedTimelineRow = TimelineRow & {
+  count: number;
+  firstAt: string;
+  lastAt: string;
+};
+
+function Timeline({ rows }: { rows: TimelineRow[] }) {
+  const compactedRows = compactTimelineRows(rows);
+  if (!compactedRows.length) return <p className="text-sm text-muted-foreground">No events recorded.</p>;
 
   return (
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Timeline</h3>
       <ol className="flex flex-col gap-2">
-        {rows.map((row) => (
-          <li key={row.id} className="grid grid-cols-[128px_1fr] gap-3 rounded-lg border bg-muted/20 p-2">
+        {compactedRows.map((row) => (
+          <li
+            key={row.id}
+            className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-[180px_1fr] sm:gap-3"
+            data-testid="timeline-row"
+          >
             <div className="flex flex-col gap-1">
-              <StatusBadge status={row.type} />
-              <span className="text-xs text-muted-foreground">{formatDate(row.at)}</span>
+              <div className="flex flex-wrap gap-1">
+                <StatusBadge status={row.type} />
+                {row.count > 1 ? <Badge variant="outline" data-testid="timeline-repeat-count">x{row.count}</Badge> : null}
+              </div>
+              <span className="text-xs text-muted-foreground">{formatTimelineRange(row)}</span>
             </div>
-            <p className="text-sm">{row.message || row.type}</p>
+            <p className="min-w-0 text-sm">{row.message || row.type}</p>
           </li>
         ))}
       </ol>
     </div>
   );
+}
+
+function compactTimelineRows(rows: TimelineRow[]): CompactedTimelineRow[] {
+  return rows.reduce<CompactedTimelineRow[]>((items, row) => {
+    const previous = items[items.length - 1];
+    if (previous && previous.type === row.type && previous.message === row.message) {
+      previous.count += 1;
+      previous.lastAt = row.at;
+      return items;
+    }
+    items.push({ ...row, count: 1, firstAt: row.at, lastAt: row.at });
+    return items;
+  }, []);
+}
+
+function formatTimelineRange(row: CompactedTimelineRow) {
+  if (row.count === 1 || row.firstAt === row.lastAt) return formatDate(row.at);
+  return `${formatDate(row.firstAt)} - ${formatDate(row.lastAt)}`;
 }
 
 function MiniJobList({ title, jobs }: { title: string; jobs: Job[] }) {

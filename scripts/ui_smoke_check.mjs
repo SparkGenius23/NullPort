@@ -75,6 +75,11 @@ async function runChecks() {
   const serviceNowTickets = await fetchJson("/api/v1/servicenow/tickets");
   const expectedQueuedJobs = workerStatus.bot_job_queue?.queued ?? 0;
   const expectedIncomingTickets = serviceNowTickets.filter((ticket) => !serviceNowTerminalStatuses.has(ticket.status)).length;
+  const parseFailedTicket = serviceNowTickets.find((ticket) => ticket.status === "parse_failed");
+  const parseFailedEvents = parseFailedTicket
+    ? (await fetchJson(`/api/v1/servicenow/tickets/${parseFailedTicket.id}/events`)).filter((event) => event.event_type !== "synced")
+    : [];
+  const expectedRepeatedTimelineCount = maxConsecutiveDuplicateEvents(parseFailedEvents);
   const pages = await (await fetch(debugUrl)).json();
   const page = pages.find((item) => item.type === "page");
   if (!page) throw new Error("No Chrome page target found");
@@ -190,6 +195,30 @@ async function runChecks() {
     `, true);
   }
 
+  async function clickByTextIncludes(text) {
+    await evaluate(`
+      new Promise((resolve, reject) => {
+        const started = Date.now();
+        const expected = ${JSON.stringify(text)};
+        const tick = () => {
+          const elements = Array.from(document.querySelectorAll('button, [role="tab"]'));
+          const element = elements.find((item) => (item.textContent || "").includes(expected));
+          if (element) {
+            element.click();
+            setTimeout(() => resolve(true), 500);
+            return;
+          }
+          if (Date.now() - started > 8000) {
+            reject(new Error("button containing text not found: " + expected));
+            return;
+          }
+          setTimeout(tick, 100);
+        };
+        tick();
+      })
+    `, true);
+  }
+
   async function screenshot(fileName) {
     const image = await send("Page.captureScreenshot", {
       format: "png",
@@ -253,6 +282,40 @@ async function runChecks() {
   assert(!allServiceNow.rawDetailsOpen, "Raw parsed payload should be collapsed by default");
   assert(!allServiceNow.body.includes('"requests"'), "Collapsed raw parsed payload should not show JSON in the normal trace view");
 
+  let parseFailedTimelineScreenshot = null;
+  let parseFailedTimeline = null;
+  if (parseFailedTicket && expectedRepeatedTimelineCount > 1) {
+    await clickByTextIncludes("parse_failed");
+    await evaluate(`
+      new Promise((resolve, reject) => {
+        const expected = ${JSON.stringify(parseFailedTicket.number)};
+        const started = Date.now();
+        const tick = () => {
+          const text = document.body?.innerText || "";
+          const hasTicket = text.includes(expected);
+          const hasRepeat = Boolean(document.querySelector('[data-testid="timeline-repeat-count"]'));
+          if (hasTicket && hasRepeat) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() - started > 15000) {
+            reject(new Error("parse-failed compact timeline did not render"));
+            return;
+          }
+          setTimeout(tick, 100);
+        };
+        tick();
+      })
+    `, true);
+    parseFailedTimeline = await evaluate(`(() => ({
+      rows: Array.from(document.querySelectorAll('[data-testid="timeline-row"]')).map((row) => row.innerText),
+      repeatCounts: Array.from(document.querySelectorAll('[data-testid="timeline-repeat-count"]')).map((item) => item.textContent || ""),
+    }))()`);
+    parseFailedTimelineScreenshot = await screenshot("aap-ui-servicenow-parse-failed-timeline.png");
+    assert(parseFailedTimeline.rows.length < parseFailedEvents.length, "Repeated parse-failed timeline events should be compacted");
+    assert(parseFailedTimeline.repeatCounts.includes(`x${expectedRepeatedTimelineCount}`), "Compacted timeline should expose repeated event count");
+  }
+
   await clickByText("Incoming");
   const activeAgain = await evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null")`);
   assert(activeAgain?.mode === "incoming", "Incoming ServiceNow filter should persist incoming mode");
@@ -287,12 +350,14 @@ async function runChecks() {
     screenshots: {
       incomingServiceNow: activeServiceNowScreenshot,
       allServiceNow: allServiceNowScreenshot,
+      parseFailedTimeline: parseFailedTimelineScreenshot,
       slackPersisted: slackScreenshot,
       applications: applicationsScreenshot,
       bots: botsScreenshot,
     },
     incomingRows: activeServiceNow.rows.length,
     allRows: allServiceNow.rows.length,
+    parseFailedTimelineRows: parseFailedTimeline?.rows.length ?? null,
   };
 }
 
@@ -308,4 +373,21 @@ async function fetchJson(pathName) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function maxConsecutiveDuplicateEvents(events) {
+  let max = 0;
+  let current = 0;
+  let previousKey = "";
+  for (const event of events) {
+    const key = `${event.event_type}\n${event.message || ""}`;
+    if (key === previousKey) {
+      current += 1;
+    } else {
+      current = 1;
+      previousKey = key;
+    }
+    max = Math.max(max, current);
+  }
+  return max;
 }
