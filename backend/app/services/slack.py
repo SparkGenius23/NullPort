@@ -41,6 +41,25 @@ SLACK_JOB_MILESTONE_EVENT_TYPES = {
 }
 DEFAULT_LIMIT = 25
 TRANSIENT_SLACK_ERRORS = {"ratelimited", "internal_error", "fatal_error", "request_timeout", "service_unavailable"}
+EXCEL_REQUEST_COLUMNS = ["app", "user", "action", "role", "reason"]
+OPTIONAL_EXCEL_REQUEST_COLUMNS = ["email", "target_bot"]
+APP_ALIASES = {
+    "payroll": "payroll_management",
+    "payroll management": "payroll_management",
+    "payroll management app": "payroll_management",
+    "payroll_management": "payroll_management",
+    "mainframe": "mainframe_racf_demo",
+    "mainframe racf": "mainframe_racf_demo",
+    "mainframe racf demo": "mainframe_racf_demo",
+    "mainframe_racf_demo": "mainframe_racf_demo",
+}
+ACTION_ALIASES = {
+    "add": Action.GRANT.value,
+    "grant": Action.GRANT.value,
+    "remove": Action.REMOVE.value,
+    "revoke": Action.REMOVE.value,
+    "disable": Action.DISABLE.value,
+}
 
 
 @dataclass(frozen=True)
@@ -218,8 +237,11 @@ async def help_text() -> str:
             "`/aap help` - show this help",
             "`/aap options` - list supported apps/actions",
             "`/aap request` - open the structured request form",
+            "`/aap request excel` - upload a simple `.xlsx` or `.csv` request file",
             "`/aap status INC0010022` - show ticket/job/writeback summary",
             "`/aap tickets` - show recent platform-tracked tickets",
+            "",
+            excel_template_text(),
             "",
             "Mention shortcut: `@access-bot request app=payroll_management employee=E1007 action=grant role=\"Payroll Viewer\"`",
             "Natural-language requests are not parsed in the MVP.",
@@ -335,6 +357,90 @@ async def create_access_request(
     return row
 
 
+async def create_access_request_from_file(
+    session: AsyncSession,
+    *,
+    context: SlackContext,
+    file_name: str,
+    content: bytes,
+    overrides: dict[str, Any] | None = None,
+    settings: Settings | None = None,
+) -> SlackAccessRequest:
+    fields = parse_excel_access_request(file_name, content)
+    fields.update({key: value for key, value in (overrides or {}).items() if str(value or "").strip()})
+    fields["source"] = "slack_excel"
+    fields["source_file_name"] = file_name
+    return await create_access_request(session, context=context, fields=fields, settings=settings)
+
+
+def parse_excel_access_request(file_name: str, content: bytes) -> dict[str, str]:
+    try:
+        rows = servicenow.parse_request_attachment(file_name, content)
+    except servicenow.TicketParseError as exc:
+        raise ConflictError(f"Slack Excel request file could not be parsed: {exc}") from exc
+    if len(rows) != 1:
+        raise ConflictError("Slack Excel intake supports exactly one request row per file in this release")
+    row_number, fields = rows[0]
+    parsed = normalize_slack_request_fields(fields)
+    parsed["source_row"] = str(row_number)
+    return parsed
+
+
+def normalize_slack_request_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    normalized = {str(key).strip().lower(): value for key, value in fields.items() if str(key).strip()}
+    app_value = str(
+        normalized.get("app")
+        or normalized.get("app_key")
+        or normalized.get("application")
+        or ""
+    ).strip()
+    if app_value:
+        normalized["app"] = APP_ALIASES.get(normalize_alias(app_value), app_value)
+
+    action_value = str(normalized.get("action") or "").strip()
+    if action_value:
+        normalized["action"] = ACTION_ALIASES.get(normalize_alias(action_value), action_value.lower())
+
+    if normalized.get("user") and not normalized.get("employee"):
+        normalized["employee"] = normalized["user"]
+    if normalized.get("role") and normalize_alias(str(normalized["role"])) == "account" and normalized.get("action") == Action.DISABLE.value:
+        normalized["role"] = ""
+    return normalized
+
+
+def normalize_alias(value: str) -> str:
+    return " ".join(value.strip().lower().replace("_", " ").replace("-", " ").split())
+
+
+def excel_template_text() -> str:
+    required = ", ".join(f"`{column}`" for column in EXCEL_REQUEST_COLUMNS)
+    optional = ", ".join(f"`{column}`" for column in OPTIONAL_EXCEL_REQUEST_COLUMNS)
+    return (
+        f"Excel columns: {required}. Optional: {optional}. "
+        "Use one request row per file. For disable, set `action=disable` and leave `role` blank or `account`."
+    )
+
+
+async def download_private_file(url: str, *, settings: Settings | None = None) -> bytes:
+    settings = settings or get_settings()
+    if not settings.slack_bot_token:
+        raise UpstreamError("AAP_SLACK_BOT_TOKEN is not configured")
+    if not url.startswith("https://"):
+        raise ConflictError("Slack file download URL is invalid")
+    headers = {"Authorization": f"Bearer {settings.slack_bot_token}"}
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+        except httpx.TimeoutException as exc:
+            raise UpstreamError("Slack file download timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            raise UpstreamError(f"Slack file download returned HTTP {exc.response.status_code}") from exc
+        except httpx.RequestError as exc:
+            raise UpstreamError(f"Slack file download failed: {exc.__class__.__name__}") from exc
+    return response.content
+
+
 async def confirm_access_request(
     session: AsyncSession,
     request_id: str,
@@ -417,6 +523,7 @@ async def get_access_request(session: AsyncSession, request_id: str) -> SlackAcc
 
 
 async def normalize_and_validate_request(session: AsyncSession, fields: dict[str, Any]) -> dict[str, Any]:
+    fields = normalize_slack_request_fields(fields)
     fields = await expand_request_option_fields(session, fields)
     normalized = servicenow.normalize_automation_request(fields)
     reason = str(fields.get("reason") or fields.get("business_reason") or "").strip()
@@ -498,10 +605,11 @@ def preview_text(row: SlackAccessRequest) -> str:
 
 def build_servicenow_payload(row: SlackAccessRequest) -> dict[str, Any]:
     normalized = row.normalized_payload or {}
+    source = str(normalized.get("source") or REQUEST_SOURCE)
     description = "\n".join(
         [
             "IAM POC Slack automation request.",
-            "source=slack",
+            f"source={source}",
             f"slack_request_id={row.id}",
             f"slack_workspace_id={row.workspace_id}",
             f"slack_channel_id={row.channel_id}",
@@ -514,6 +622,8 @@ def build_servicenow_payload(row: SlackAccessRequest) -> dict[str, Any]:
             f"role={normalized.get('role', '')}",
             f"reason={normalized.get('reason', '')}",
             f"target_bot={normalized.get('target_bot', '')}",
+            f"source_file_name={row.input_payload.get('source_file_name', '') if row.input_payload else ''}",
+            f"source_row={row.input_payload.get('source_row', '') if row.input_payload else ''}",
         ]
     )
     short_description = (
@@ -522,7 +632,7 @@ def build_servicenow_payload(row: SlackAccessRequest) -> dict[str, Any]:
         f"employee={normalized.get('employee_id', '')} | "
         f"action={normalized.get('action', '')} | "
         f"role={normalized.get('role', '')} | "
-        "source=slack"
+        f"source={source}"
     )
     return {
         "short_description": short_description,

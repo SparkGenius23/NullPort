@@ -25,7 +25,7 @@
   <h2>Goals</h2>
   <ul>
     <li>Show a stakeholder/team live feed of platform-tracked tickets.</li>
-    <li>Let users create structured access requests from Slack without Excel.</li>
+    <li>Let users create structured access requests from Slack through either a guided form or a simple uploaded request workbook.</li>
     <li>Preview the expected automation before creating a ServiceNow ticket.</li>
     <li>Create ServiceNow tickets only after requester confirmation.</li>
     <li>Reuse existing ServiceNow intake, job queue, bot execution, evidence, and writeback behavior.</li>
@@ -45,6 +45,7 @@
   <pre><code>/aap help
 /aap options
 /aap request
+/aap request excel
 /aap status INC0010022
 /aap tickets</code></pre>
   <p>Mentions are secondary and must use deterministic <code>key=value</code> fields:</p>
@@ -63,6 +64,27 @@
   -> bot claims and executes job
   -> ServiceNow writeback closes or escalates
   -> Slack Ticket Thread shows milestone updates</code></pre>
+  <p>Excel intake uses the same confirmation and ServiceNow handoff:</p>
+  <pre><code>/aap request excel
+  -> Slack modal accepts one .xlsx or .csv request file
+  -> backend parses one request row
+  -> backend creates Slack Access Request
+  -> backend shows Confirmation Preview
+  -> requester clicks "Confirm and create ServiceNow ticket"
+  -> existing ServiceNow intake, bot execution, evidence, writeback, and Slack Ticket Thread flow continues unchanged</code></pre>
+  <p>The supported workbook shape is intentionally small:</p>
+  <pre><code>app,user,action,role,reason
+payroll_management,E1007,grant,Payroll Viewer,Quarterly payroll report
+payroll_management,E1008,remove,Payroll Viewer,Role no longer needed
+payroll_management,E1010,disable,account,Termination request</code></pre>
+  <ul>
+    <li>One request row per uploaded file in the MVP.</li>
+    <li><code>app</code> can be <code>payroll_management</code>, <code>Payroll Management App</code>, <code>mainframe_racf_demo</code>, or <code>Mainframe RACF Demo</code>.</li>
+    <li><code>user</code> is the target employee/mainframe id and maps to the same internal employee field used by ServiceNow intake.</li>
+    <li><code>action</code> accepts <code>grant</code>, <code>add</code>, <code>remove</code>, <code>revoke</code>, or <code>disable</code>.</li>
+    <li><code>role</code> is required for grant/remove. For disable, leave it blank or use <code>account</code>.</li>
+    <li>Optional columns are <code>email</code> and <code>target_bot</code>.</li>
+  </ul>
 
   <h2>Confirmation Preview</h2>
   <p>The preview should show application, target user, action, access, business
@@ -76,7 +98,7 @@ Cancel</code></pre>
   <p>Avoid wording such as "Approve" or "Run now".</p>
 
   <h2>ServiceNow Ticket Shape</h2>
-  <p>Slack-created ServiceNow tickets use structured text, not generated Excel attachments.</p>
+  <p>Slack-created ServiceNow tickets use structured text, not generated ServiceNow attachments. When the Slack source was an uploaded workbook, the ticket text records <code>source=slack_excel</code>, <code>source_file_name</code>, and <code>source_row</code>.</p>
   <pre><code>IAM POC Slack automation request.
 source=slack
 slack_request_id=&lt;id&gt;

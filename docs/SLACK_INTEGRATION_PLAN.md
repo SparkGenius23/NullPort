@@ -12,7 +12,8 @@ Related decision record: [Slack integration boundaries](adr/0001-slack-integrati
 ## Goals
 
 - Show a stakeholder/team live feed of platform-tracked tickets.
-- Let users create structured access requests from Slack without Excel.
+- Let users create structured access requests from Slack through either a guided
+  form or a simple uploaded request workbook.
 - Show what the platform believes it will do before creating a ServiceNow
   ticket.
 - Create ServiceNow tickets only after requester confirmation.
@@ -40,6 +41,7 @@ MVP commands:
 /aap help
 /aap options
 /aap request
+/aap request excel
 /aap status INC0010022
 /aap tickets
 ```
@@ -93,6 +95,40 @@ in `TargetApplication.config`.
   -> Slack Ticket Thread shows milestone updates
 ```
 
+Excel intake uses the same confirmation and ServiceNow handoff:
+
+```text
+/aap request excel
+  -> Slack modal accepts one .xlsx or .csv request file
+  -> backend parses one request row
+  -> backend creates Slack Access Request in draft/previewed state
+  -> backend shows Confirmation Preview
+  -> requester clicks "Confirm and create ServiceNow ticket"
+  -> existing ServiceNow intake, bot execution, evidence, writeback, and Slack
+     Ticket Thread flow continues unchanged
+```
+
+The supported workbook shape is intentionally small:
+
+```text
+app,user,action,role,reason
+payroll_management,E1007,grant,Payroll Viewer,Quarterly payroll report
+payroll_management,E1008,remove,Payroll Viewer,Role no longer needed
+payroll_management,E1010,disable,account,Termination request
+```
+
+Rules:
+
+- One request row per uploaded file in the MVP.
+- `app` can be `payroll_management`, `Payroll Management App`,
+  `mainframe_racf_demo`, or `Mainframe RACF Demo`.
+- `user` is the target employee/mainframe id. It maps to the same internal
+  `employee` field used by ServiceNow intake.
+- `action` accepts `grant`, `add`, `remove`, `revoke`, or `disable`.
+- `role` is required for grant/remove. For disable, leave it blank or use
+  `account`.
+- Optional columns are `email` and `target_bot`.
+
 Slack confirmation means "the parsed request is correct; create the ServiceNow
 ticket." It is not business approval and does not run automation directly.
 
@@ -134,7 +170,8 @@ Avoid wording such as "Approve" or "Run now".
 ## ServiceNow Ticket Shape
 
 Slack-created ServiceNow tickets should use structured ticket text, not generated
-Excel attachments.
+ServiceNow attachments. When the Slack source was an uploaded workbook, the
+ticket text records `source=slack_excel`, `source_file_name`, and `source_row`.
 
 Example ticket text:
 

@@ -208,9 +208,12 @@ Docs:
 - Slack is a control-plane integration, not an automation agent.
 - ServiceNow remains the system of record; Slack confirmation creates a
   ServiceNow ticket and does not create jobs directly.
-- Slack request creation uses structured `/aap request` intake or deterministic
-  `key=value` mention shortcuts. Do not add natural-language parsing or LLM use
-  in MVP.
+- Slack request creation uses structured `/aap request` intake,
+  `/aap request excel` one-row workbook intake, or deterministic `key=value`
+  mention shortcuts. Do not add natural-language parsing or LLM use in MVP.
+- Slack Excel/CSV intake columns are `app`, `user`, `action`, `role`, and
+  `reason`; optional columns are `email` and `target_bot`. Grant/remove require
+  `role`; disable can leave `role` blank or use `account`.
 - Slack live feed uses one parent Ticket Thread per platform-tracked ticket and
   thread replies for milestones.
 - Slack delivery uses `slack_outbox_items`; Slack failures must not block

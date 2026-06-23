@@ -60,6 +60,35 @@ def request_modal(trigger_channel_id: str, options: list[dict[str, Any]]) -> dic
     }
 
 
+def excel_request_modal(trigger_channel_id: str) -> dict[str, Any]:
+    return {
+        "type": "modal",
+        "callback_id": "aap_excel_request_modal",
+        "private_metadata": trigger_channel_id,
+        "title": {"type": "plain_text", "text": "Excel request"},
+        "submit": {"type": "plain_text", "text": "Preview"},
+        "close": {"type": "plain_text", "text": "Cancel"},
+        "blocks": [
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": slack.excel_template_text()},
+            },
+            {
+                "type": "input",
+                "block_id": "request_file",
+                "label": {"type": "plain_text", "text": "Request file"},
+                "element": {
+                    "type": "file_input",
+                    "action_id": "value",
+                    "filetypes": ["xlsx", "csv"],
+                    "max_files": 1,
+                },
+            },
+            input_block("reason", "Business reason", "Least privilege access for payroll report", optional=True),
+        ],
+    }
+
+
 def request_option_block(options: list[dict[str, Any]]) -> dict[str, Any]:
     slack_options = [
         {
@@ -103,6 +132,26 @@ def modal_values(view: dict[str, Any]) -> dict[str, str]:
         selected = action.get("selected_option") or {}
         fields[block_id] = str(selected.get("value") or action.get("value") or "").strip()
     return {key: value for key, value in fields.items() if value}
+
+
+def modal_file_ids(view: dict[str, Any]) -> list[str]:
+    values = view.get("state", {}).get("values", {})
+    file_ids: list[str] = []
+    for actions in values.values():
+        for action in actions.values():
+            files = action.get("files") or action.get("selected_files") or []
+            if isinstance(files, list):
+                for item in files:
+                    if isinstance(item, dict) and item.get("id"):
+                        file_ids.append(str(item["id"]))
+                    elif isinstance(item, str):
+                        file_ids.append(item)
+            file_obj = action.get("file")
+            if isinstance(file_obj, dict) and file_obj.get("id"):
+                file_ids.append(str(file_obj["id"]))
+            if isinstance(action.get("value"), str) and action["value"].startswith("F"):
+                file_ids.append(str(action["value"]))
+    return file_ids
 
 
 def slack_context_from_body(body: dict[str, Any], *, channel_id: str | None = None) -> slack.SlackContext:
@@ -228,7 +277,12 @@ async def run_socket_mode() -> None:
                     else:
                         await respond(await slack.status_text(session, argument.strip()))
                 elif command == "request":
-                    if argument:
+                    if argument.lower() in {"excel", "file", "upload", "spreadsheet"}:
+                        await client.views_open(
+                            trigger_id=body["trigger_id"],
+                            view=excel_request_modal(str(body.get("channel_id", ""))),
+                        )
+                    elif argument:
                         fields = slack.parse_key_value_text(f"request {argument}")
                         request = await slack.create_access_request(
                             session,
@@ -298,6 +352,41 @@ async def run_socket_mode() -> None:
                 LOGGER.exception("Slack modal failed")
                 user_id = str((body.get("user") or {}).get("id") or "")
                 await client.chat_postEphemeral(channel=channel_id, user=user_id, text=f"Request failed: {exc}")
+
+    @app.view("aap_excel_request_modal")
+    async def handle_excel_request_modal(ack, body, client, view):
+        await ack()
+        channel_id = str(view.get("private_metadata") or settings.slack_live_feed_channel_id)
+        user_id = str((body.get("user") or {}).get("id") or "")
+        async with AsyncSessionLocal() as session:
+            try:
+                file_ids = modal_file_ids(view)
+                if not file_ids:
+                    raise ValueError("No request file was uploaded")
+                file_info = await client.files_info(file=file_ids[0])
+                file_obj = file_info.get("file") or {}
+                file_name = str(file_obj.get("name") or file_obj.get("title") or "slack-request.xlsx")
+                download_url = str(file_obj.get("url_private_download") or file_obj.get("url_private") or "")
+                if not download_url:
+                    raise ValueError("Slack did not provide a downloadable file URL")
+                content = await slack.download_private_file(download_url, settings=settings)
+                request = await slack.create_access_request_from_file(
+                    session,
+                    context=slack_context_from_body(body, channel_id=channel_id),
+                    file_name=file_name,
+                    content=content,
+                    overrides=modal_values(view),
+                    settings=settings,
+                )
+                await client.chat_postEphemeral(
+                    channel=channel_id,
+                    user=request.user_id or user_id,
+                    text=slack.preview_text(request),
+                    blocks=build_preview_blocks(request),
+                )
+            except Exception as exc:
+                LOGGER.exception("Slack Excel modal failed")
+                await client.chat_postEphemeral(channel=channel_id, user=user_id, text=f"Excel request failed: {exc}")
 
     @app.action("aap_confirm_request")
     async def handle_confirm(ack, body, respond):

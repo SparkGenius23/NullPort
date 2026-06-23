@@ -375,6 +375,28 @@ Primary tabs:
 - `Bots`
 - `Slack`
 
+## Slack Intake
+
+Slack has two deterministic request paths:
+
+- `/aap request` opens the guided form. The requester chooses a supported access
+  option, enters the target user, and supplies a business reason.
+- `/aap request excel` opens an upload modal for one `.xlsx` or `.csv` request
+  file. The MVP accepts one request row per file.
+
+Simple workbook columns:
+
+```csv
+app,user,action,role,reason
+payroll_management,E1007,grant,Payroll Viewer,Quarterly payroll report
+payroll_management,E1008,remove,Payroll Viewer,Role no longer needed
+payroll_management,E1010,disable,account,Termination request
+```
+
+Optional columns are `email` and `target_bot`. Slack always shows a confirmation
+preview before creating the ServiceNow ticket; Slack does not create jobs
+directly.
+
 ## API Highlights
 
 ServiceNow:
@@ -451,8 +473,9 @@ Stakeholder-friendly HTML versions are kept beside the Markdown docs.
 - Runtime/recipe metadata is still mostly code/config, not a full recipe catalog.
 - Evidence storage is local for the POC.
 - ServiceNow writeback currently targets incident-style fields.
-- Slack MVP is implemented for live feed, `/aap` commands, and structured intake;
-  live workspace testing still requires Slack app credentials.
+- Slack MVP is implemented for live feed, `/aap` commands, structured form
+  intake, and one-row Excel/CSV intake; live workspace testing still requires
+  Slack app credentials.
 - Vault, WORM audit storage, and production packaging are future slices.
 - Real client apps require onboarding validation before automation can be
   claimed.

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import io
 import os
 from uuid import uuid4
+from xml.sax.saxutils import escape
+import zipfile
 
 import anyio
 import respx
@@ -48,6 +51,32 @@ def test_slack_access_request_list_reconciles_closed_ticket():
 
 def test_slack_request_option_modal_hides_routing_internals():
     anyio.run(_slack_request_option_modal_hides_routing_internals)
+
+
+def test_slack_excel_request_file_creates_preview():
+    anyio.run(_slack_excel_request_file_creates_preview)
+
+
+def test_slack_excel_modal_exposes_file_upload():
+    modal = slack_socket_worker.excel_request_modal("C1")
+    modal_text = str(modal)
+
+    assert modal["callback_id"] == "aap_excel_request_modal"
+    assert "file_input" in modal_text
+    assert "app" in modal_text
+    assert slack_socket_worker.modal_file_ids(
+        {
+            "state": {
+                "values": {
+                    "request_file": {
+                        "value": {
+                            "files": [{"id": "F123"}],
+                        }
+                    }
+                }
+            }
+        }
+    ) == ["F123"]
 
 
 async def _slack_supported_options_and_preview():
@@ -329,6 +358,35 @@ async def _slack_request_option_modal_hides_routing_internals():
         assert "Business reason" in modal_text
 
 
+async def _slack_excel_request_file_creates_preview():
+    async with test_session() as session:
+        content = build_xlsx(
+            [
+                ["app", "user", "action", "role", "reason"],
+                ["Payroll Management App", "E1007", "add", "Payroll Viewer", "Quarterly payroll report"],
+            ]
+        )
+        request = await slack.create_access_request_from_file(
+            session,
+            context=slack.SlackContext(workspace_id="T1", channel_id="C1", user_id="U1", user_name="Bhavesh"),
+            file_name="access-request.xlsx",
+            content=content,
+            settings=Settings(slack_allowed_requester_ids="U1"),
+        )
+        payload = slack.build_servicenow_payload(request)
+
+        assert request.status == "previewed"
+        assert request.normalized_payload["app_key"] == "payroll_management"
+        assert request.normalized_payload["action"] == "grant"
+        assert request.normalized_payload["role"] == "Payroll Viewer"
+        assert request.normalized_payload["source"] == "slack_excel"
+        assert request.input_payload["source_file_name"] == "access-request.xlsx"
+        assert request.input_payload["source_row"] == "2"
+        assert "source=slack_excel" in payload["description"]
+        assert "source_file_name=access-request.xlsx" in payload["description"]
+        assert "source_row=2" in payload["description"]
+
+
 class FakeSlackClient:
     async def call(self, method: str, payload: dict):
         assert method == "chat.postMessage"
@@ -358,3 +416,69 @@ class test_session:
         async with self.engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
         await self.engine.dispose()
+
+
+def build_xlsx(rows: list[list[str]]) -> bytes:
+    sheet_rows: list[str] = []
+    for row_index, row in enumerate(rows, start=1):
+        cells: list[str] = []
+        for col_index, value in enumerate(row, start=1):
+            cell_ref = f"{xlsx_col(col_index)}{row_index}"
+            cells.append(f'<c r="{cell_ref}" t="inlineStr"><is><t>{escape(value)}</t></is></c>')
+        sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+        "</worksheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Requests" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    )
+    package_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as workbook:
+        workbook.writestr("[Content_Types].xml", content_types_xml)
+        workbook.writestr("_rels/.rels", package_rels_xml)
+        workbook.writestr("xl/workbook.xml", workbook_xml)
+        workbook.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        workbook.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    return buffer.getvalue()
+
+
+def xlsx_col(index: int) -> str:
+    result = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        result = chr(ord("A") + remainder) + result
+    return result

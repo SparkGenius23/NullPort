@@ -188,6 +188,13 @@ application, user, action, entitlement, and reason before seeing a confirmation
 preview.
 _Avoid_: Free-text request parsing, natural-language request parsing
 
+**Slack Excel Intake**:
+A secondary Slack intake path where the requester uploads one `.xlsx` or `.csv`
+file through `/aap request excel`. The MVP accepts one request row with `app`,
+`user`, `action`, `role`, and `reason`, then shows the same Confirmation
+Preview as Structured Request Intake.
+_Avoid_: Multi-row batch approval, direct Excel-to-job execution
+
 **Business Reason**:
 The requester-provided explanation for why the access change is needed. Slack
 Access Requests require it so the resulting ServiceNow Ticket has meaningful
