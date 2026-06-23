@@ -148,7 +148,8 @@ scroll regions own their overflow, and writes a manifest at
 git revision, dirty-worktree flag, named assertions, screenshot paths,
 screenshot sizes and dimensions, and row-count summary.
 Use `AAP_UI_SMOKE_SCREENSHOT_DIR` or `AAP_UI_SMOKE_MANIFEST` to redirect the
-artifacts.
+artifacts. The Chrome DevTools port is selected automatically; set
+`AAP_UI_SMOKE_CDP_PORT` only when you need a fixed port.
 
 ## 3.1 Slack MVP Configuration
 

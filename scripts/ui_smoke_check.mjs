@@ -1,11 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 const baseUrl = process.env.AAP_UI_SMOKE_URL || "http://127.0.0.1:5173";
 const chromiumPath = process.env.AAP_UI_SMOKE_CHROMIUM || "chromium";
-const debugPort = Number(process.env.AAP_UI_SMOKE_CDP_PORT || "9223");
+const debugPort = await resolveDebugPort();
 const screenshotDir = process.env.AAP_UI_SMOKE_SCREENSHOT_DIR || "/tmp";
 const manifestPath = process.env.AAP_UI_SMOKE_MANIFEST || path.join(screenshotDir, "aap-ui-smoke-manifest.json");
 const minimumScreenshotBytes = 1024;
@@ -627,6 +628,11 @@ function writeManifest(result) {
     generatedAt: new Date().toISOString(),
     baseUrl,
     ok: result.ok,
+    runner: {
+      chromiumPath,
+      cdpPort: debugPort,
+      cdpPortPinned: Boolean(process.env.AAP_UI_SMOKE_CDP_PORT),
+    },
     git: gitMetadata(),
     checkedViewports: result.checkedViewports,
     checks: result.checks,
@@ -639,6 +645,31 @@ function writeManifest(result) {
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return { path: manifestPath, manifest };
+}
+
+async function resolveDebugPort() {
+  if (process.env.AAP_UI_SMOKE_CDP_PORT) {
+    const port = Number(process.env.AAP_UI_SMOKE_CDP_PORT);
+    assert(Number.isInteger(port) && port > 0 && port < 65536, "AAP_UI_SMOKE_CDP_PORT must be a valid TCP port");
+    return port;
+  }
+  return findAvailablePort();
+}
+
+function findAvailablePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => {
+        if (port > 0) resolve(port);
+        else reject(new Error("Could not allocate a free Chrome DevTools port"));
+      });
+    });
+  });
 }
 
 function gitMetadata() {

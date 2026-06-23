@@ -157,7 +157,9 @@ pnpm smoke:dashboard</code></pre>
   viewports, git revision, dirty-worktree flag, named assertions, screenshot
   paths, screenshot sizes and dimensions, and row-count summary. Use
   <code>AAP_UI_SMOKE_SCREENSHOT_DIR</code> or
-  <code>AAP_UI_SMOKE_MANIFEST</code> to redirect the artifacts.</p>
+  <code>AAP_UI_SMOKE_MANIFEST</code> to redirect the artifacts. The Chrome
+  DevTools port is selected automatically; set
+  <code>AAP_UI_SMOKE_CDP_PORT</code> only when you need a fixed port.</p>
 
   <h2>3.1 Slack MVP Configuration</h2>
   <p>The Slack MVP can be developed without credentials, but live Slack testing
