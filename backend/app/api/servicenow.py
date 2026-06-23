@@ -42,8 +42,22 @@ async def sync_tickets(session: SessionDep):
 
 
 @router.post("/writeback/run", response_model=ServiceNowSyncResult)
-async def run_writeback(session: SessionDep):
-    return await service.run_writeback_queue(session)
+async def run_writeback(
+    session: SessionDep,
+    ticket_id: str | None = Query(default=None),
+    number: str | None = Query(default=None),
+    job_id: str | None = Query(default=None),
+    retry_failed: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    return await service.run_writeback_queue(
+        session,
+        ticket_id=ticket_id,
+        number=number,
+        job_id=job_id,
+        include_failed=retry_failed,
+        limit=limit,
+    )
 
 
 @router.get("/tickets", response_model=list[ServiceNowTicketRead])

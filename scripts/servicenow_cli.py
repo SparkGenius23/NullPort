@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Small ServiceNow PDI helper CLI for the IAM POC.
 
-Credentials are read from environment variables by default:
+Credentials are read from .env files and environment variables by default:
 
   SN_INSTANCE=dev376881.service-now.com
   SN_USER=admin
   SN_PASS=...
+
+The backend-style names are also supported:
+
+  AAP_SERVICENOW_INSTANCE_URL=https://dev376881.service-now.com
+  AAP_SERVICENOW_USERNAME=admin
+  AAP_SERVICENOW_PASSWORD=...
 
 If SN_PASS is not set, the CLI prompts for it. Avoid passing passwords on the
 command line because they can be captured in shell history/process listings.
@@ -33,6 +39,7 @@ import requests
 DEFAULT_QUERY = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
 DEFAULT_FIELDS = "number,sys_id,short_description,state,active,sys_created_on"
 PAYROLL_DEMO_QUERY = "short_descriptionLIKEIAM POC^short_descriptionLIKEapp=payroll_management^ORDERBYDESCsys_created_on"
+MAINFRAME_DEMO_QUERY = "short_descriptionLIKEIAM POC^short_descriptionLIKEapp=mainframe_racf_demo^ORDERBYDESCsys_created_on"
 PAYROLL_DEMO_FIELDS = "number,sys_id,short_description,state,active,sys_created_on"
 PAYROLL_REQUEST_COLUMNS = [
     "app",
@@ -70,6 +77,29 @@ PAYROLL_SCENARIOS = {
         "role": "",
         "preferred_employee": "E1010",
         "description": "Disable an active human account; bot must type CONFIRM.",
+    },
+}
+MAINFRAME_REQUEST_COLUMNS = [
+    "app",
+    "mainframe_user",
+    "action",
+    "group",
+    "target_bot",
+    "requested_by",
+    "scenario",
+]
+MAINFRAME_SCENARIOS = {
+    "grant-group": {
+        "action": "grant",
+        "group": "PAYROLL",
+        "preferred_user": "ZZZ1009",
+        "description": "Grant PAYROLL group access to a TK4/RAKF demo user.",
+    },
+    "revoke-group": {
+        "action": "remove",
+        "group": "PAYROLL",
+        "preferred_user": "ZZZ1008",
+        "description": "Remove PAYROLL group access from a TK4/RAKF demo user.",
     },
 }
 SYS_ID_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
@@ -116,9 +146,15 @@ def load_default_env(args: argparse.Namespace) -> None:
         load_env_file(Path(args.env_file), required=True)
         return
 
+    script_root = Path(__file__).resolve().parents[1]
     candidates = [
         Path.cwd() / ".env",
-        Path(__file__).resolve().parents[1] / ".env",
+        Path.cwd() / "backend" / ".env",
+        Path.cwd().parent / ".env",
+        Path.cwd().parent.parent / ".env",
+        script_root / ".env",
+        script_root / "backend" / ".env",
+        script_root.parent / ".env",
     ]
     seen: set[Path] = set()
     for candidate in candidates:
@@ -132,7 +168,8 @@ def load_default_env(args: argparse.Namespace) -> None:
 def normalize_instance(value: str) -> str:
     if not value:
         raise ServiceNowCliError(
-            "missing instance; set SN_INSTANCE or pass --instance devXXXXX.service-now.com"
+            "missing instance; set SN_INSTANCE/AAP_SERVICENOW_INSTANCE_URL "
+            "or pass --instance devXXXXX.service-now.com"
         )
     value = value.strip().rstrip("/")
     if not value.startswith(("http://", "https://")):
@@ -222,6 +259,78 @@ def payroll_suggestions(data_file: str | None = None) -> list[dict[str, str]]:
                 "email": str(user["email"]),
                 "action": str(scenario_def["action"]),
                 "role": str(scenario_def["role"]),
+                "description": str(scenario_def["description"]),
+                "data_file": str(path),
+            }
+        )
+    return suggestions
+
+
+def discover_mainframe_seed_csv(explicit_path: str | None = None) -> Path:
+    if explicit_path:
+        path = Path(explicit_path)
+        if not path.is_file():
+            raise ServiceNowCliError(f"mainframe data file not found: {path}")
+        return path
+
+    candidates = [
+        Path.cwd() / "access-automation-platform" / "samples" / "mainframe" / "mainframe-users.seed.csv",
+        Path.cwd() / "samples" / "mainframe" / "mainframe-users.seed.csv",
+        Path(__file__).resolve().parents[1] / "samples" / "mainframe" / "mainframe-users.seed.csv",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise ServiceNowCliError("could not find mainframe-users.seed.csv; pass --data-file")
+
+
+def load_mainframe_users(path: Path) -> list[dict[str, Any]]:
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows:
+        row["groups_list"] = [
+            group.strip()
+            for group in str(row.get("groups", "")).split(";")
+            if group.strip()
+        ]
+    return rows
+
+
+def pick_mainframe_user(users: list[dict[str, Any]], scenario: str) -> dict[str, Any]:
+    scenario_def = MAINFRAME_SCENARIOS[scenario]
+    group = scenario_def["group"]
+
+    def has_group(user: dict[str, Any], candidate: str) -> bool:
+        return candidate.lower() in {group_name.lower() for group_name in user.get("groups_list", [])}
+
+    predicates = {
+        "grant-group": lambda user: not has_group(user, group),
+        "revoke-group": lambda user: has_group(user, group),
+    }
+    preferred = str(scenario_def.get("preferred_user", "")).lower()
+    if preferred:
+        for user in users:
+            if str(user.get("mainframe_user", "")).lower() == preferred and predicates[scenario](user):
+                return user
+
+    for user in users:
+        if predicates[scenario](user):
+            return user
+    raise ServiceNowCliError(f"no mainframe seed user matches scenario {scenario!r}")
+
+
+def mainframe_suggestions(data_file: str | None = None) -> list[dict[str, str]]:
+    path = discover_mainframe_seed_csv(data_file)
+    users = load_mainframe_users(path)
+    suggestions: list[dict[str, str]] = []
+    for scenario, scenario_def in MAINFRAME_SCENARIOS.items():
+        user = pick_mainframe_user(users, scenario)
+        suggestions.append(
+            {
+                "scenario": scenario,
+                "mainframe_user": str(user["mainframe_user"]),
+                "action": str(scenario_def["action"]),
+                "group": str(scenario_def["group"]),
                 "description": str(scenario_def["description"]),
                 "data_file": str(path),
             }
@@ -391,13 +500,28 @@ class ServiceNowClient:
 
 def build_client(args: argparse.Namespace) -> ServiceNowClient:
     load_default_env(args)
-    instance = args.instance or os.environ.get("SN_INSTANCE") or os.environ.get("SERVICENOW_INSTANCE")
-    username = args.user or os.environ.get("SN_USER") or os.environ.get("SERVICENOW_USER")
+    instance = (
+        args.instance
+        or os.environ.get("SN_INSTANCE")
+        or os.environ.get("AAP_SERVICENOW_INSTANCE_URL")
+        or os.environ.get("SERVICENOW_INSTANCE")
+    )
+    username = (
+        args.user
+        or os.environ.get("SN_USER")
+        or os.environ.get("AAP_SERVICENOW_USERNAME")
+        or os.environ.get("SERVICENOW_USER")
+    )
     password = os.environ.get(args.password_env) if args.password_env else None
-    password = password or os.environ.get("SN_PASS") or os.environ.get("SERVICENOW_PASS")
+    password = (
+        password
+        or os.environ.get("SN_PASS")
+        or os.environ.get("AAP_SERVICENOW_PASSWORD")
+        or os.environ.get("SERVICENOW_PASS")
+    )
 
     if not username:
-        raise ServiceNowCliError("missing username; set SN_USER or pass --user")
+        raise ServiceNowCliError("missing username; set SN_USER/AAP_SERVICENOW_USERNAME or pass --user")
     if not password:
         password = getpass.getpass(f"Password for {username}: ")
     return ServiceNowClient(instance or "", username, password, args.timeout)
@@ -534,6 +658,72 @@ def build_payroll_ticket_payload(args: argparse.Namespace, client: ServiceNowCli
     return build_payroll_ticket_context(args, client)["payload"]
 
 
+def build_mainframe_ticket_context(args: argparse.Namespace, client: ServiceNowClient) -> dict[str, Any]:
+    data_file = discover_mainframe_seed_csv(args.data_file)
+    users = load_mainframe_users(data_file)
+    scenario_def = MAINFRAME_SCENARIOS[args.scenario]
+    if args.mainframe_user:
+        user = next(
+            (
+                row for row in users
+                if str(row.get("mainframe_user", "")).lower() == args.mainframe_user.lower()
+            ),
+            None,
+        )
+        if user is None:
+            raise ServiceNowCliError(f"mainframe user {args.mainframe_user!r} not found in {data_file}")
+    else:
+        user = pick_mainframe_user(users, args.scenario)
+
+    action = (args.action or scenario_def["action"]).lower()
+    group = args.group if args.group is not None else scenario_def["group"]
+    if action in {"grant", "remove"} and not group:
+        raise ServiceNowCliError("--group is required for grant/remove mainframe tickets")
+
+    request_row = {
+        "app": "mainframe_racf_demo",
+        "mainframe_user": str(user["mainframe_user"]),
+        "action": action,
+        "group": str(group or ""),
+        "target_bot": args.target_bot,
+        "requested_by": args.requested_by,
+        "scenario": args.scenario,
+    }
+    fields = [(key, request_row[key]) for key in MAINFRAME_REQUEST_COLUMNS if request_row.get(key)]
+
+    structured = "IAM POC | " + " | ".join(f"{key}={value}" for key, value in fields)
+    description = "\n".join(
+        [
+            "IAM POC mainframe automation request.",
+            "The attached mainframe-request workbook is the source of truth for the bot job.",
+            f"scenario={args.scenario}",
+            structured,
+            f"requested_by={args.requested_by}",
+            f"source_data={data_file}",
+        ]
+    )
+    payload: dict[str, Any] = {
+        "short_description": structured,
+        "description": description,
+        "category": args.category,
+        "impact": args.impact,
+        "urgency": args.urgency,
+    }
+    if args.caller_id:
+        payload["caller_id"] = args.caller_id
+    elif args.caller_self:
+        caller_id = client.current_user_sys_id()
+        if caller_id:
+            payload["caller_id"] = caller_id
+    payload.update(dict(field.split("=", 1) for field in args.field))
+    return {
+        "payload": payload,
+        "request_row": request_row,
+        "data_file": str(data_file),
+        "user": user,
+    }
+
+
 def build_payroll_request_attachment(row: dict[str, str], attachment_format: str) -> tuple[str, bytes]:
     if attachment_format == "csv":
         return "payroll-request.csv", build_payroll_request_csv([row])
@@ -542,18 +732,34 @@ def build_payroll_request_attachment(row: dict[str, str], attachment_format: str
     raise ServiceNowCliError(f"unsupported attachment format {attachment_format!r}")
 
 
+def build_mainframe_request_attachment(row: dict[str, str], attachment_format: str) -> tuple[str, bytes]:
+    if attachment_format == "csv":
+        return "mainframe-request.csv", build_request_csv([row], MAINFRAME_REQUEST_COLUMNS)
+    if attachment_format == "xlsx":
+        return "mainframe-request.xlsx", build_request_xlsx([row], MAINFRAME_REQUEST_COLUMNS, "Mainframe Request")
+    raise ServiceNowCliError(f"unsupported attachment format {attachment_format!r}")
+
+
 def build_payroll_request_csv(rows: list[dict[str, str]]) -> bytes:
+    return build_request_csv(rows, PAYROLL_REQUEST_COLUMNS)
+
+
+def build_request_csv(rows: list[dict[str, str]], columns: list[str]) -> bytes:
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=PAYROLL_REQUEST_COLUMNS)
+    writer = csv.DictWriter(buffer, fieldnames=columns)
     writer.writeheader()
     for row in rows:
-        writer.writerow({column: row.get(column, "") for column in PAYROLL_REQUEST_COLUMNS})
+        writer.writerow({column: row.get(column, "") for column in columns})
     return buffer.getvalue().encode("utf-8")
 
 
 def build_payroll_request_xlsx(rows: list[dict[str, str]]) -> bytes:
-    sheet_rows = [PAYROLL_REQUEST_COLUMNS]
-    sheet_rows.extend([[row.get(column, "") for column in PAYROLL_REQUEST_COLUMNS] for row in rows])
+    return build_request_xlsx(rows, PAYROLL_REQUEST_COLUMNS, "Payroll Request")
+
+
+def build_request_xlsx(rows: list[dict[str, str]], columns: list[str], sheet_name: str) -> bytes:
+    sheet_rows = [columns]
+    sheet_rows.extend([[row.get(column, "") for column in columns] for row in rows])
     row_xml: list[str] = []
     for row_index, values in enumerate(sheet_rows, start=1):
         cells: list[str] = []
@@ -572,7 +778,7 @@ def build_payroll_request_xlsx(rows: list[dict[str, str]]) -> bytes:
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-        '<sheets><sheet name="Payroll Request" sheetId="1" r:id="rId1"/></sheets>'
+        f'<sheets><sheet name="{escape(sheet_name)}" sheetId="1" r:id="rId1"/></sheets>'
         "</workbook>"
     )
     workbook_rels_xml = (
@@ -670,6 +876,56 @@ def cmd_suggest_payroll_tickets(args: argparse.Namespace) -> None:
         )
 
 
+def cmd_create_mainframe_ticket(client: ServiceNowClient, args: argparse.Namespace) -> None:
+    context = build_mainframe_ticket_context(args, client)
+    payload = context["payload"]
+    incident_data = client.create_incident(payload)
+    result = incident_data.get("result", {})
+    sys_id = result.get("sys_id")
+    if not sys_id:
+        raise ServiceNowCliError("ServiceNow create response did not include sys_id")
+
+    attachment_name, attachment_content = build_mainframe_request_attachment(
+        context["request_row"],
+        args.attachment_format,
+    )
+    attachment_data = client.upload_attachment_bytes(
+        "incident",
+        str(sys_id),
+        attachment_name,
+        attachment_content,
+    )
+    attachment = attachment_data.get("result", {})
+    if args.json:
+        print(
+            compact_json(
+                {
+                    "incident": result,
+                    "attachment": attachment,
+                    "request": context["request_row"],
+                    "source_data": context["data_file"],
+                }
+            )
+        )
+    else:
+        print(f"Created mainframe incident {result.get('number')} sys_id={result.get('sys_id')}")
+        print(f"Uploaded request attachment {attachment.get('file_name', attachment_name)} sys_id={attachment.get('sys_id')}")
+        print(payload["short_description"])
+
+
+def cmd_suggest_mainframe_tickets(args: argparse.Namespace) -> None:
+    suggestions = mainframe_suggestions(args.data_file)
+    if args.json:
+        print(compact_json({"suggestions": suggestions}))
+        return
+
+    for item in suggestions:
+        print(
+            f"{item['scenario']}: mainframe_user={item['mainframe_user']} "
+            f"action={item['action']} group={item['group']} - {item['description']}"
+        )
+
+
 def cmd_delete_poc_incidents(client: ServiceNowClient, args: argparse.Namespace) -> None:
     if not args.yes:
         raise ServiceNowCliError(
@@ -677,7 +933,12 @@ def cmd_delete_poc_incidents(client: ServiceNowClient, args: argparse.Namespace)
             "default scope is IAM POC payroll incidents only"
         )
 
-    data = client.list_records("incident", PAYROLL_DEMO_QUERY, args.limit, PAYROLL_DEMO_FIELDS)
+    query = PAYROLL_DEMO_QUERY
+    if args.scope == "mainframe":
+        query = MAINFRAME_DEMO_QUERY
+    elif args.scope == "all":
+        query = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
+    data = client.list_records("incident", query, args.limit, PAYROLL_DEMO_FIELDS)
     records = data.get("result", [])
     deleted: list[dict[str, Any]] = []
     for record in records:
@@ -688,10 +949,10 @@ def cmd_delete_poc_incidents(client: ServiceNowClient, args: argparse.Namespace)
         deleted.append(record)
 
     if args.json:
-        print(compact_json({"query": PAYROLL_DEMO_QUERY, "deleted": deleted, "count": len(deleted)}))
+        print(compact_json({"query": query, "deleted": deleted, "count": len(deleted)}))
         return
 
-    print(f"Deleted {len(deleted)} IAM POC payroll incident(s).")
+    print(f"Deleted {len(deleted)} IAM POC {args.scope} incident(s).")
     for record in deleted:
         print(f"{record.get('number')}  sys_id={record.get('sys_id')}  {record.get('short_description', '')}")
 
@@ -750,13 +1011,13 @@ def cmd_download(client: ServiceNowClient, args: argparse.Namespace) -> None:
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--instance", help="ServiceNow host or URL; defaults to SN_INSTANCE")
-    parser.add_argument("--user", help="ServiceNow username; defaults to SN_USER")
+    parser.add_argument("--instance", help="ServiceNow host or URL; defaults to SN_INSTANCE/AAP_SERVICENOW_INSTANCE_URL")
+    parser.add_argument("--user", help="ServiceNow username; defaults to SN_USER/AAP_SERVICENOW_USERNAME")
     parser.add_argument("--env-file", help="Load credentials from this .env file")
     parser.add_argument(
         "--password-env",
         default="SN_PASS",
-        help="env var containing password; defaults to SN_PASS",
+        help="env var containing password; defaults to SN_PASS; AAP_SERVICENOW_PASSWORD is also supported",
     )
     parser.add_argument("--timeout", type=float, default=30.0)
 
@@ -820,6 +1081,11 @@ def build_parser() -> argparse.ArgumentParser:
     suggest_payroll.add_argument("--json", action="store_true")
     suggest_payroll.set_defaults(func=cmd_suggest_payroll_tickets, no_client=True)
 
+    suggest_mainframe = sub.add_parser("suggest-mainframe-tickets", help="Suggest valid mainframe demo tickets from the seed CSV")
+    suggest_mainframe.add_argument("--data-file", help="Override mainframe-users.seed.csv path")
+    suggest_mainframe.add_argument("--json", action="store_true")
+    suggest_mainframe.set_defaults(func=cmd_suggest_mainframe_tickets, no_client=True)
+
     payroll = sub.add_parser("create-payroll-ticket", help="Create an IAM POC payroll incident with a request workbook from demo data")
     payroll.add_argument(
         "--scenario",
@@ -859,8 +1125,52 @@ def build_parser() -> argparse.ArgumentParser:
     payroll.add_argument("--json", action="store_true")
     payroll.set_defaults(func=cmd_create_payroll_ticket)
 
-    delete_poc = sub.add_parser("delete-poc-incidents", help="Delete IAM POC payroll demo incidents")
+    mainframe = sub.add_parser("create-mainframe-ticket", help="Create an IAM POC mainframe incident with a request workbook from demo data")
+    mainframe.add_argument(
+        "--scenario",
+        choices=sorted(MAINFRAME_SCENARIOS),
+        default="grant-group",
+        help="Demo scenario to create from mainframe-users.seed.csv",
+    )
+    mainframe.add_argument("--data-file", help="Override mainframe-users.seed.csv path")
+    mainframe.add_argument("--mainframe-user", help="Optional user override; normally resolved from --scenario")
+    mainframe.add_argument("--action", choices=["grant", "remove"], help="Optional action override")
+    mainframe.add_argument("--group", help="Optional RACF group override; normally read from --scenario")
+    mainframe.add_argument("--target-bot", default="mainframe-bot-01")
+    mainframe.add_argument("--requested-by", default="IAM POC Demo")
+    mainframe.add_argument(
+        "--attachment-format",
+        choices=["xlsx", "csv"],
+        default="xlsx",
+        help="Request attachment format uploaded to the incident",
+    )
+    mainframe.add_argument("--category", default="inquiry")
+    mainframe.add_argument("--impact", default="3")
+    mainframe.add_argument("--urgency", default="3")
+    mainframe.add_argument(
+        "--caller-self",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Set caller_id to the current API user; enabled by default",
+    )
+    mainframe.add_argument("--caller-id", help="Explicit caller_id sys_id")
+    mainframe.add_argument(
+        "--field",
+        action="append",
+        default=[],
+        help="Additional field=value to include in the create payload",
+    )
+    mainframe.add_argument("--json", action="store_true")
+    mainframe.set_defaults(func=cmd_create_mainframe_ticket)
+
+    delete_poc = sub.add_parser("delete-poc-incidents", help="Delete IAM POC demo incidents")
     delete_poc.add_argument("--yes", action="store_true", help="Required confirmation")
+    delete_poc.add_argument(
+        "--scope",
+        choices=["payroll", "mainframe", "all"],
+        default="payroll",
+        help="Delete scope; defaults to payroll for backwards compatibility",
+    )
     delete_poc.add_argument("--limit", type=int, default=50)
     delete_poc.add_argument("--json", action="store_true")
     delete_poc.set_defaults(func=cmd_delete_poc_incidents)
@@ -909,7 +1219,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "delete-poc-incidents" and not args.yes:
             raise ServiceNowCliError(
                 "refusing to delete demo incidents without --yes; "
-                "default scope is IAM POC payroll incidents only"
+                "default scope is IAM POC payroll incidents only; pass --scope mainframe for mainframe cleanup"
             )
         if getattr(args, "no_client", False):
             args.func(args)

@@ -73,7 +73,17 @@
 Windows VM:
   - Legacy Access Admin desktop demo
   - LegacyAccessSidecar
-  - AccessAutomation.Agent</code></pre>
+  - AccessAutomation.Agent
+
+Local mainframe demo:
+  - Dockerized TK4/TK5 Hercules target
+  - Python TN3270 bot using py3270/s3270
+  - Hercules web console for RAKF activation
+
+Slack MVP:
+  - Slack Socket Mode worker for /aap commands and modals
+  - Slack outbox worker for durable live-feed delivery
+  - Dashboard Slack tab for status, outbox, access requests, and ticket threads</code></pre>
 
   <h2>1. Linux Host Prerequisites</h2>
   <pre><code>sudo pacman -Syu
@@ -120,6 +130,30 @@ Health:          http://localhost:8000/api/v1/health</code></pre>
     <li>Click Sync Tickets.</li>
     <li>Select a ticket to see intake events.</li>
   </ol>
+
+  <h2>3.1 Slack MVP Configuration</h2>
+  <p>The Slack MVP can be developed without credentials, but live Slack testing
+  needs a Slack app with Socket Mode enabled.</p>
+  <p>Set these values outside git:</p>
+  <pre><code>AAP_SLACK_ENABLED=true
+AAP_SLACK_BOT_TOKEN=xoxb-...
+AAP_SLACK_APP_TOKEN=xapp-...
+AAP_SLACK_SIGNING_SECRET=...
+AAP_SLACK_LIVE_FEED_CHANNEL_ID=C...
+AAP_SLACK_ALLOWED_REQUESTER_IDS=U123,U456</code></pre>
+  <p>Run the two Slack workers from the backend virtualenv:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/backend
+. .venv/bin/activate
+python -m app.workers.slack_outbox_worker
+python -m app.workers.slack_socket_worker</code></pre>
+  <p>Useful Slack commands:</p>
+  <pre><code>/aap help
+/aap options
+/aap tickets
+/aap status INC0010022
+/aap request</code></pre>
+  <p>The dashboard Slack tab shows configuration state, outbox counts, recent
+  Slack Access Requests, failed outbox items, and Ticket Thread mappings.</p>
 
   <h2>4. Backend Local Development</h2>
   <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/backend
@@ -200,6 +234,57 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</cod
     <li>Watch job status change in the UI.</li>
     <li>Open job detail and confirm events/evidence.</li>
   </ol>
+
+  <h2>10. Mainframe TN3270 Demo Setup</h2>
+  <p>The mainframe demo runs on Linux and does not require a Windows VM.</p>
+  <p>Register a mainframe bot:</p>
+  <pre><code>curl -sS -X POST http://127.0.0.1:8000/api/v1/agents/register \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "mainframe-bot-01",
+    "hostname": "linux-mainframe-demo",
+    "os": "linux",
+    "version": "0.2.0-py3270",
+    "capabilities": ["mainframe_3270"],
+    "supported_app_keys": ["mainframe_racf_demo"],
+    "supported_recipe_keys": ["mf_racf_grant_user", "mf_racf_revoke_user"]
+  }'</code></pre>
+  <p>Save the returned token somewhere outside git. The runner starts the local TK4/TK5 target if needed:</p>
+  <pre><code>scripts/mainframe/run-mainframe-mvp.sh \
+  --agent-token "&lt;agent token&gt;" \
+  --agent-name mainframe-bot-01 \
+  --backend-url http://127.0.0.1:8000/api/v1</code></pre>
+  <ul>
+    <li><code>127.0.0.1:3270</code>: TN3270 endpoint, not a browser page.</li>
+    <li><code>127.0.0.1:8038</code>: Hercules web console.</li>
+  </ul>
+  <p>The default <code>tk4_rakf</code> recipe logs in as <code>HERC01</code> / <code>CUL8TR</code>, edits <code>SYS1.SECURE.CNTL(USERS)</code>, and activates changes with <code>/S RAKFUSER</code>.</p>
+
+  <h2>11. Mainframe Back-To-Back Demo Checklist</h2>
+  <ol>
+    <li>Confirm backend and frontend are running.</li>
+    <li>Confirm ServiceNow CLI credentials load from <code>.env</code>.</li>
+    <li>Create one revoke and one grant ticket.</li>
+  </ol>
+  <pre><code>AGENT_NAME=mainframe-bot-01
+scripts/servicenow_cli.py create-mainframe-ticket --scenario revoke-group --target-bot "$AGENT_NAME" --attachment-format xlsx
+scripts/servicenow_cli.py create-mainframe-ticket --scenario grant-group --target-bot "$AGENT_NAME" --attachment-format xlsx</code></pre>
+  <p>Sync intake and get job IDs:</p>
+  <pre><code>curl -sS -X POST http://127.0.0.1:8000/api/v1/servicenow/intake/sync | python3 -m json.tool
+docker exec access-automation-platform-postgres-1 psql -U access -d access_automation \
+  -c "select number, status, writeback_status, created_job_ids from servicenow_tickets order by created_at desc limit 5;"</code></pre>
+  <p>Run one bot process for exactly two jobs:</p>
+  <pre><code>scripts/mainframe/run-mainframe-mvp.sh \
+  --agent-token "&lt;agent token&gt;" \
+  --agent-name "$AGENT_NAME" \
+  --backend-url http://127.0.0.1:8000/api/v1 \
+  --max-jobs 2</code></pre>
+  <p>Write back each current job explicitly:</p>
+  <pre><code>curl -sS -X POST "http://127.0.0.1:8000/api/v1/servicenow/writeback/run?job_id=&lt;job-id&gt;" | python3 -m json.tool</code></pre>
+  <p>Verify local ticket rows are <code>closed</code> and <code>complete</code>, ServiceNow state is <code>6</code>, close notes describe the result, and job evidence shows ordered terminal SVGs plus transcript.</p>
+  <p>If TK4 gets into a bad demo state, reset only the disposable target:</p>
+  <pre><code>docker compose -f samples/mainframe/docker-compose.tk4.yml down
+docker compose -f samples/mainframe/docker-compose.tk4.yml up -d</code></pre>
 </main>
 </body>
 </html>

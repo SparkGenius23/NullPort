@@ -175,3 +175,64 @@ class ServiceNowTicketEvent(Base):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
     ticket: Mapped[ServiceNowTicket] = relationship(back_populates="events")
+
+
+class SlackAccessRequest(Base):
+    __tablename__ = "slack_access_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    status: Mapped[str] = mapped_column(String(80), default="draft", index=True)
+    workspace_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    channel_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    channel_name: Mapped[str] = mapped_column(String(240), default="")
+    user_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    user_name: Mapped[str] = mapped_column(String(240), default="")
+    message_ts: Mapped[str] = mapped_column(String(80), default="")
+    thread_ts: Mapped[str] = mapped_column(String(80), default="")
+    input_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    normalized_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    preview_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    confirmation_status: Mapped[str] = mapped_column(String(80), default="")
+    servicenow_number: Mapped[str] = mapped_column(String(80), default="", index=True)
+    servicenow_sys_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    created_job_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SlackOutboxItem(Base):
+    __tablename__ = "slack_outbox_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    status: Mapped[str] = mapped_column(String(80), default="pending", index=True)
+    event_source_type: Mapped[str] = mapped_column(String(120), default="", index=True)
+    event_source_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    ticket_number: Mapped[str] = mapped_column(String(80), default="", index=True)
+    channel_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    parent_message_ts: Mapped[str] = mapped_column(String(80), default="")
+    thread_ts: Mapped[str] = mapped_column(String(80), default="")
+    operation: Mapped[str] = mapped_column(String(80), default="", index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    sent_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SlackTicketThread(Base):
+    __tablename__ = "slack_ticket_threads"
+    __table_args__ = (UniqueConstraint("ticket_number", name="uq_slack_ticket_threads_ticket_number"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    ticket_number: Mapped[str] = mapped_column(String(80), default="", index=True)
+    servicenow_sys_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    origin: Mapped[str] = mapped_column(String(80), default="")
+    channel_id: Mapped[str] = mapped_column(String(120), default="", index=True)
+    parent_message_ts: Mapped[str] = mapped_column(String(80), default="")
+    thread_ts: Mapped[str] = mapped_column(String(80), default="")
+    latest_status: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

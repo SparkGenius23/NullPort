@@ -306,6 +306,34 @@ failed to create network access-automation-platform_default</code></pre>
   directly from a mapped Samba drive. Launching the demo app, sidecar, and
   agent from local temp avoids that prompt while keeping source/build inputs on
   the shared drive.</p>
+
+  <h2>23. Mainframe TN3270 MVP</h2>
+  <p><strong>Decision:</strong> add <code>mainframe_3270</code> as a runtime
+  capability using a Python bot under <code>agents/mainframe</code>, with
+  <code>py3270</code>/<code>s3270</code> as the default driver and
+  <code>tnz</code> available only as an alternate experiment.</p>
+  <p><strong>Decision:</strong> keep mainframe work in the existing
+  <code>bot_job_queue</code> and ServiceNow intake/writeback queues. Do not add
+  a separate physical mainframe queue for the MVP.</p>
+  <p><strong>Decision:</strong> cap each claim response to one job and block
+  additional claims while a bot has an active non-expired
+  <code>claimed</code> or <code>running</code> lease.</p>
+  <p><strong>Decision:</strong> use a TK4/RAKF-specific recipe by default. The
+  recipe edits <code>SYS1.SECURE.CNTL(USERS)</code> through TSO
+  <code>EDIT</code> and activates changes with <code>/S RAKFUSER</code> through
+  the Hercules console. RACF-style <code>LISTUSER</code>,
+  <code>CONNECT</code>, and <code>REMOVE</code> templates remain available only
+  in <code>AAP_MAINFRAME_RECIPE_MODE=commands</code>.</p>
+  <p><strong>Decision:</strong> make writeback targetable by
+  <code>job_id</code>, <code>ticket_id</code>, or ServiceNow
+  <code>number</code> so testing one incident does not write back older queued
+  tickets.</p>
+  <p><strong>Reason:</strong> the same control plane should support Windows
+  desktop and mainframe runtimes through capabilities and recipe keys, not
+  separate queue infrastructure. Stock TK4 stores user/group rows in RAKF
+  fixed-width tables, and 3270 automation is stateful enough that the bot must
+  normalize splash screens, menus, held-output prompts, <code>READY</code>, and
+  editor state before each recipe.</p>
 </main>
 </body>
 </html>

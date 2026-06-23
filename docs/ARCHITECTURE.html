@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Access Automation Platform | Payroll Bot POC Architecture</title>
+  <title>Access Automation Platform | Runtime Bot POC Architecture</title>
   <style>
     :root {
       color-scheme: light;
@@ -808,11 +808,12 @@
   <header class="hero">
     <div class="hero-copy">
       <span class="eyebrow"><span class="dot"></span> Stakeholder architecture brief</span>
-      <h1>Payroll Bot POC Architecture</h1>
+      <h1>Access Automation Platform Architecture</h1>
       <p class="hero-subtitle">
         The POC proves a full ticket-to-bot automation story:
         <strong>ServiceNow incident + Excel request</strong> to a DB-backed control plane,
-        <strong>payroll-bot-01</strong>, the Windows Payroll Management App, evidence capture,
+        runtime-specific bots for <strong>Windows desktop</strong> and
+        <strong>mainframe TN3270</strong>, evidence capture, Slack live feed,
         audit trail, and ServiceNow closure.
       </p>
       <div class="hero-actions">
@@ -821,9 +822,9 @@
         <a class="button-link secondary" href="#validation">Validation Results</a>
       </div>
       <div class="metric-grid" aria-label="POC summary">
-        <div class="metric"><b>3</b><span>DB-backed logical queues</span></div>
-        <div class="metric"><b>4</b><span>Payroll recipes modeled</span></div>
-        <div class="metric"><b>2</b><span>End-to-end runs completed</span></div>
+        <div class="metric"><b>4</b><span>DB-backed logical queues and outboxes</span></div>
+        <div class="metric"><b>6</b><span>Desktop + mainframe recipes modeled</span></div>
+        <div class="metric"><b>5</b><span>Mainframe E2E incidents verified</span></div>
         <div class="metric"><b>0</b><span>Redis or Celery services required</span></div>
       </div>
     </div>
@@ -835,8 +836,8 @@
       <div class="demo-stack">
         <div class="demo-step">
           <span class="kicker">Request</span>
-          <strong>ServiceNow incident</strong>
-          <span>Contains structured IAM POC text and a payroll-request.xlsx workbook.</span>
+          <strong>ServiceNow or Slack</strong>
+          <span>Incidents can start from a request workbook or a confirmed Slack Access Request.</span>
         </div>
         <div class="demo-step">
           <span class="kicker">Intake</span>
@@ -845,13 +846,13 @@
         </div>
         <div class="demo-step">
           <span class="kicker">Execution</span>
-          <strong>bot_job_queue</strong>
-          <span>payroll-bot-01 claims only jobs matching its app, runtime, and recipe support.</span>
+          <strong>shared bot_job_queue</strong>
+          <span>Bots claim only jobs matching capability, app, recipe, and optional target bot.</span>
         </div>
         <div class="demo-step">
           <span class="kicker">Runtime</span>
-          <strong>Windows desktop automation</strong>
-          <span>Sidecar logs into the Payroll Management App and performs the requested action.</span>
+          <strong>Windows or mainframe automation</strong>
+          <span>Desktop sidecar or TN3270 session performs the requested action near the target.</span>
         </div>
         <div class="demo-step">
           <span class="kicker">Evidence</span>
@@ -862,6 +863,11 @@
           <span class="kicker">Closure</span>
           <strong>service_now_writeback_queue</strong>
           <span>Writes work notes and resolves successful or idempotent incidents.</span>
+        </div>
+        <div class="demo-step">
+          <span class="kicker">Live Feed</span>
+          <strong>slack_outbox_items</strong>
+          <span>Posts parent Ticket Threads and milestone replies without blocking the automation path.</span>
         </div>
       </div>
     </aside>
@@ -874,7 +880,9 @@
     <a href="#queues">Queues</a>
     <a href="#data-model">Data Model</a>
     <a href="#paths">Execution Paths</a>
+    <a href="#slack">Slack Surface</a>
     <a href="#windows">Windows Runtime</a>
+    <a href="#mainframe">Mainframe Runtime</a>
     <a href="#evidence">Evidence</a>
     <a href="#validation">Validation</a>
     <a href="#next">Next Steps</a>
@@ -888,15 +896,17 @@
     <div class="grid-2">
       <div class="quote">
         Access Automation Platform coordinates safe automation where no connector or clean API exists.
-        <span>ServiceNow remains the intake and request system. The platform turns approved requests into auditable bot work.</span>
+        <span>ServiceNow remains the system of record. Slack is a structured request and live-feed surface for the same ticket path.</span>
       </div>
       <div class="card">
         <h3>What The POC Proved</h3>
-        <p>A real ServiceNow incident with an Excel workbook can create a durable bot job, execute in a Windows desktop payroll app, produce evidence, and write the result back to ServiceNow.</p>
+        <p>A real ServiceNow incident with an Excel workbook, or a confirmed Slack Access Request that creates a ServiceNow ticket, can create a durable bot job, execute in a Windows desktop app or a TK4/TN3270 mainframe target, produce evidence, and write the result back to ServiceNow.</p>
         <div class="badge-row">
           <span class="badge">ServiceNow</span>
+          <span class="badge blue">Slack /aap</span>
           <span class="badge blue">Excel parsing</span>
           <span class="badge amber">Windows desktop automation</span>
+          <span class="badge">Mainframe TN3270</span>
           <span class="badge plum">Evidence and audit</span>
         </div>
       </div>
@@ -910,7 +920,7 @@
     </div>
     <div class="diagram-shell">
       <div class="diagram-titlebar">
-        <strong>Current Payroll Bot POC Architecture</strong>
+        <strong>Runtime Bot POC Architecture</strong>
         <span class="badge blue">Mermaid flowchart</span>
       </div>
       <div class="diagram-canvas">
@@ -924,27 +934,40 @@ flowchart LR
   classDef evidence fill:#f5dfb7,stroke:#3c3026,color:#211913,stroke-width:1px
 
   CLI["App-owned CLI<br/>reads seed CSV<br/>creates demo ticket"]:::source
+  Slack["Slack /aap<br/>structured intake<br/>confirmation + live feed"]:::source
+  SReq["Slack access request<br/>preview then confirm"]:::control
   SN["ServiceNow incident<br/>structured text<br/>Excel workbook"]:::source
   Intake["Intake worker<br/>sync, parse, dedupe"]:::control
   SNQ[("service_now_queue<br/>ticket snapshot + events")]:::db
   JobQ[("bot_job_queue<br/>job, lease, recipe")]:::db
-  Bot["payroll-bot-01<br/>Windows bot"]:::win
+  Bot["Runtime bot<br/>Windows or mainframe"]:::win
   Sidecar["Desktop automation sidecar<br/>local UI operations"]:::win
   App["Payroll Management App<br/>CSV runtime data"]:::app
+  MF["TK4/TK5 Hercules<br/>TN3270 + RAKF"]:::app
   Evidence["Screenshots<br/>before + after"]:::evidence
   Store[("Evidence + result store<br/>hashes, timeline, state")]:::db
   WBQ[("writeback queue<br/>waiting, queued, complete")]:::db
   WB["Writeback worker<br/>note, close, escalate"]:::control
   Dash["Dashboard<br/>stakeholder trace"]:::control
+  SOutbox[("slack_outbox_items<br/>durable notifications")]:::db
+  SThread["Slack Ticket Thread<br/>parent + replies"]:::control
 
   CLI --> SN --> Intake --> SNQ --> JobQ --> Bot --> Sidecar --> App
+  Slack --> SReq --> SN
+  JobQ --> Bot --> MF
   App --> Sidecar --> Evidence --> Store
+  MF --> Evidence --> Store
   Bot --> Store
   Store --> WBQ --> WB --> SN
+  SNQ --> SOutbox
+  JobQ --> SOutbox
+  Store --> SOutbox
+  WBQ --> SOutbox --> SThread
   Dash -. observes .-> SNQ
   Dash -. observes .-> JobQ
   Dash -. shows .-> Store
   Dash -. observes .-> WBQ
+  Dash -. shows .-> SOutbox
         </pre>
       </div>
     </div>
@@ -968,23 +991,20 @@ sequenceDiagram
   participant SN as ServiceNow
   participant Intake as service_now_worker
   participant DB as DB queues
-  participant Bot as payroll-bot-01
-  participant Sidecar as Desktop sidecar
-  participant App as Payroll App
+  participant Bot as runtime bot
+  participant Target as Desktop or TN3270 target
   participant Writeback as writeback_worker
 
-  CLI->>SN: Create IAM POC incident and attach payroll-request.xlsx
+  CLI->>SN: Create IAM POC incident and attach request workbook
   Intake->>SN: Poll matching incidents
   Intake->>DB: Store ticket snapshot and ticket events
   Intake->>SN: Download workbook attachment
   Intake->>DB: Store parsed payload and create automation_job
   Bot->>DB: Heartbeat and claim supported job
   DB-->>Bot: Return job only if app, capability, recipe, and target bot match
-  Bot->>Sidecar: login and open employee list
-  Sidecar->>App: Operate desktop UI controls
-  Bot->>Sidecar: search, verify, action, verify
-  Sidecar->>App: Grant, remove, or disable
-  Sidecar-->>Bot: before and after screenshots plus raw state
+  Bot->>Target: normalize session and open target state
+  Bot->>Target: search, verify, action, verify
+  Target-->>Bot: before and after evidence plus raw state
   Bot->>DB: Upload evidence and complete job
   Writeback->>DB: Find terminal ServiceNow jobs
   Writeback->>SN: Add work note and resolve or escalate
@@ -1007,13 +1027,18 @@ sequenceDiagram
       </div>
       <div class="card">
         <h3>bot_job_queue</h3>
-        <p>Backed by <code>automation_jobs</code> and <code>automation_job_events</code>. Bots poll a shared queue, but SQL filtering plus recipe checks prevent unsupported work from being returned.</p>
-        <div class="badge-row"><span class="badge">common queue</span><span class="badge plum">server-side filtered</span></div>
+        <p>Backed by <code>automation_jobs</code> and <code>automation_job_events</code>. Bots poll a shared queue, but SQL filtering plus recipe checks prevent unsupported work from being returned. The MVP returns one job per claim and blocks new claims while the same bot has an active lease.</p>
+        <div class="badge-row"><span class="badge">common queue</span><span class="badge plum">server-side filtered</span><span class="badge amber">one active job</span></div>
       </div>
       <div class="card">
         <h3>service_now_writeback_queue</h3>
-        <p>Backed by <code>writeback_status</code> on the ServiceNow ticket row. It waits for terminal job status and then writes notes, closes success/idempotent outcomes, or escalates failures.</p>
+        <p>Backed by <code>writeback_status</code> on the ServiceNow ticket row. It waits for terminal job status and then writes notes, closes success/idempotent outcomes, or escalates failures. Test runs can target writeback by ticket, number, or job ID.</p>
         <div class="badge-row"><span class="badge">async writeback</span><span class="badge rose">failure isolated</span></div>
+      </div>
+      <div class="card">
+        <h3>slack_outbox_items</h3>
+        <p>Backed by <code>slack_outbox_items</code> and <code>slack_ticket_threads</code>. It posts parent Ticket Threads, thread replies, and parent updates from ticket and job milestones without blocking execution.</p>
+        <div class="badge-row"><span class="badge blue">live feed</span><span class="badge rose">non-blocking</span></div>
       </div>
     </div>
   </section>
@@ -1038,6 +1063,9 @@ erDiagram
   AUTOMATION_JOBS ||--o| AUTOMATION_RESULTS : produces
   SERVICENOW_TICKETS ||--o{ SERVICENOW_TICKET_EVENTS : records
   SERVICENOW_TICKETS ||--o{ AUTOMATION_JOBS : creates
+  SERVICENOW_TICKETS ||--o{ SLACK_TICKET_THREADS : maps
+  SERVICENOW_TICKETS ||--o{ SLACK_OUTBOX_ITEMS : notifies
+  SLACK_ACCESS_REQUESTS ||--o| SERVICENOW_TICKETS : creates
 
   TARGET_APPLICATIONS {
     string app_key
@@ -1077,6 +1105,25 @@ erDiagram
     json created_job_ids
     string writeback_status
   }
+  SLACK_ACCESS_REQUESTS {
+    string status
+    string user_id
+    json normalized_payload
+    string servicenow_number
+  }
+  SLACK_TICKET_THREADS {
+    string ticket_number
+    string channel_id
+    string parent_message_ts
+    string latest_status
+  }
+  SLACK_OUTBOX_ITEMS {
+    string operation
+    string status
+    string ticket_number
+    json payload
+    int attempts
+  }
         </pre>
       </div>
     </div>
@@ -1090,7 +1137,7 @@ erDiagram
     <div class="grid-3">
       <div class="card">
         <h3>Positive Path</h3>
-        <p>A valid ServiceNow incident and workbook are parsed, mapped to a supported recipe, claimed by <code>payroll-bot-01</code>, executed in the Payroll Management App, verified, evidenced, and closed in ServiceNow.</p>
+        <p>A valid ServiceNow incident and workbook are parsed, mapped to a supported recipe, claimed by the matching runtime bot, executed in the target application or terminal session, verified, evidenced, and closed in ServiceNow.</p>
         <div class="path-list">
           <div class="path-item"><b>Grant</b><span>Role absent before, role present after, result <code>succeeded</code>.</span></div>
           <div class="path-item"><b>Remove</b><span>Role present before, role absent after, result <code>succeeded</code>.</span></div>
@@ -1114,6 +1161,35 @@ erDiagram
           <div class="path-item"><b>Disable</b><span>Disable account also requires confirmation and checks account safety first.</span></div>
           <div class="path-item"><b>Protection</b><span>Already-present, already-absent, and final-admin safety paths are handled without unsafe repeated changes.</span></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="slack">
+    <div class="section-head">
+      <h2>Slack Control Surface</h2>
+      <p class="section-note">Slack gives users a structured entry point and gives stakeholders a live feed, but ServiceNow remains the system of record.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Commands</h3>
+        <p><code>/aap help</code>, <code>/aap options</code>, <code>/aap request</code>, <code>/aap tickets</code>, and <code>/aap status INC0010022</code> expose supported actions and current ticket/job state.</p>
+        <div class="badge-row"><span class="badge blue">Socket Mode</span><span class="badge">no inbound public webhook required</span></div>
+      </div>
+      <div class="card">
+        <h3>Structured Intake</h3>
+        <p>Users submit deterministic fields through a modal or <code>key=value</code> mention shortcut. Natural-language parsing and LLM interpretation are intentionally out of scope for MVP.</p>
+        <div class="badge-row"><span class="badge">modal</span><span class="badge amber">key=value</span><span class="badge rose">no LLM</span></div>
+      </div>
+      <div class="card">
+        <h3>Confirmation Boundary</h3>
+        <p>The preview shows application, target user, entitlement, action, recipe, and expected automation. Only confirmation creates the ServiceNow ticket, which then enters normal intake.</p>
+        <div class="badge-row"><span class="badge plum">previewed</span><span class="badge">confirmed</span><span class="badge blue">ServiceNow handoff</span></div>
+      </div>
+      <div class="card">
+        <h3>Live Feed</h3>
+        <p>Each tracked ticket gets one Slack Ticket Thread. Ticket sync, parse, job queue, bot claim, completion, escalation, and writeback milestones are delivered through a retryable outbox.</p>
+        <div class="badge-row"><span class="badge">parent message</span><span class="badge blue">thread replies</span><span class="badge rose">failure isolated</span></div>
       </div>
     </div>
   </section>
@@ -1147,6 +1223,35 @@ erDiagram
     </div>
   </section>
 
+  <section id="mainframe">
+    <div class="section-head">
+      <h2>Mainframe Runtime</h2>
+      <p class="section-note">The same control plane now drives a TN3270 target through a Python bot running near the local Hercules demo host.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>TK4/TK5 Target</h3>
+        <p>The demo target is Dockerized TK4/TK5 Hercules. Port <code>3270</code> is TN3270, not HTTP. Port <code>8038</code> is the Hercules web console used for MVS operator commands.</p>
+        <div class="badge-row"><span class="badge blue">TN3270</span><span class="badge amber">Hercules</span><span class="badge plum">RAKF</span></div>
+      </div>
+      <div class="card">
+        <h3>RAKF Recipe</h3>
+        <p>Stock TK4 uses RAKF tables rather than RACF TSO commands. The recipe edits <code>SYS1.SECURE.CNTL(USERS)</code> with TSO <code>EDIT</code>, saves the member, and activates changes with <code>/S RAKFUSER</code>.</p>
+        <div class="badge-row"><span class="badge">mf_racf_grant_user</span><span class="badge">mf_racf_revoke_user</span></div>
+      </div>
+      <div class="card">
+        <h3>Terminal Recovery</h3>
+        <p>The bot normalizes TK4 screens back to <code>READY</code>, clears held output ending in <code>***</code>, avoids accidentally entering RFE, and logs off between jobs. Back-to-back processing is multiple one-job claim cycles in one process.</p>
+        <div class="badge-row"><span class="badge amber">PF3 to READY</span><span class="badge rose">one active job</span></div>
+      </div>
+      <div class="card">
+        <h3>Demo Bootstrap</h3>
+        <p>The runner resets only disposable <code>ZZZ1008</code>/<code>ZZZ1009</code> rows, seeds <code>ZZZ1008/PAYROLL</code> for revoke tests, and keeps ServiceNow incidents untouched. Verification matches stable user/group keys because RAKF masks passwords after activation.</p>
+        <div class="badge-row"><span class="badge blue">PAYROLL</span><span class="badge plum">targeted writeback</span></div>
+      </div>
+    </div>
+  </section>
+
   <section id="evidence">
     <div class="section-head">
       <h2>Evidence And Audit</h2>
@@ -1159,11 +1264,11 @@ erDiagram
       </div>
       <div class="card">
         <h3>Screenshots</h3>
-        <p>The sidecar captures search, details-before, and details-after images. The dashboard can display screenshots from job dialogs.</p>
+        <p>The desktop sidecar captures UI screenshots. The mainframe bot uploads ordered SVG terminal screens for connection, login, edit, action, activation, and verification steps.</p>
       </div>
       <div class="card">
         <h3>Integrity</h3>
-        <p>Evidence metadata includes job ID, bot ID, file name, content type, storage path, size, SHA-256 hash, label, and timestamp.</p>
+        <p>Evidence metadata includes job ID, bot ID, file name, content type, storage path, size, SHA-256 hash, label, and timestamp. Text transcripts are stored alongside screenshots.</p>
       </div>
     </div>
   </section>
@@ -1171,7 +1276,7 @@ erDiagram
   <section id="validation">
     <div class="section-head">
       <h2>Validation Results</h2>
-      <p class="section-note">These were completed during the POC against real ServiceNow incidents and the Windows Payroll Management App.</p>
+      <p class="section-note">These were completed during the POC against real ServiceNow incidents and local Windows/mainframe runtimes. Slack has automated coverage and still needs live workspace credential testing.</p>
     </div>
     <div class="table-wrap">
       <table>
@@ -1202,6 +1307,22 @@ erDiagram
             <td>Before and after screenshots uploaded with SHA-256 hashes</td>
             <td>Resolved with state <code>6</code> and close notes</td>
           </tr>
+          <tr>
+            <td><strong>INC0010021</strong></td>
+            <td>Revoke PAYROLL from ZZZ1008 in TK4/RAKF</td>
+            <td><code>mf_racf_revoke_user</code></td>
+            <td><code>succeeded</code> in a back-to-back two-job run</td>
+            <td>Ordered TN3270 SVG screens plus transcript uploaded with hashes</td>
+            <td>Targeted writeback resolved with state <code>6</code> and close notes</td>
+          </tr>
+          <tr>
+            <td><strong>INC0010022</strong></td>
+            <td>Grant PAYROLL to ZZZ1009 in TK4/RAKF</td>
+            <td><code>mf_racf_grant_user</code></td>
+            <td><code>succeeded</code> in the same back-to-back bot process</td>
+            <td>Ordered TN3270 SVG screens plus transcript uploaded with hashes</td>
+            <td>Targeted writeback resolved with state <code>6</code> and close notes</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -1215,7 +1336,7 @@ erDiagram
     <div class="grid-3">
       <div class="card">
         <h3>ServiceNow Integration</h3>
-        <p>Safe CLI ticket creation from payroll CSV, Excel workbook attachment, intake polling, attachment parsing, ticket events, dedupe, and writeback close/escalate behavior.</p>
+        <p>Safe CLI ticket creation from payroll and mainframe seed CSVs, Excel workbook attachment, intake polling, attachment parsing, ticket events, dedupe, and targeted or broad writeback close/escalate behavior.</p>
       </div>
       <div class="card">
         <h3>Backend Control Plane</h3>
@@ -1223,19 +1344,27 @@ erDiagram
       </div>
       <div class="card">
         <h3>Server-Side Matching</h3>
-        <p>Common bot queue with backend claim filtering by required capability, supported app keys, supported recipe keys, optional target bot, and app enabled state.</p>
+        <p>Common bot queue with backend claim filtering by required capability, supported app keys, supported recipe keys, optional target bot, app enabled state, one-job claim cap, and active-lease guard.</p>
       </div>
       <div class="card">
         <h3>Payroll Desktop Runtime</h3>
         <p>CSV-backed Payroll Management App, reset script, desktop automation sidecar, Windows bot runner, login-aware recipes, confirmation dialogs, and screenshot capture.</p>
       </div>
       <div class="card">
+        <h3>Mainframe TN3270 Runtime</h3>
+        <p>Python bot, Dockerized TK4/TK5 target, py3270/s3270 terminal driver, RAKF table-edit recipes, demo row bootstrap, Hercules activation, and terminal evidence capture.</p>
+      </div>
+      <div class="card">
+        <h3>Slack Surface</h3>
+        <p>Socket Mode command worker, structured request previews, ServiceNow ticket creation after confirmation, correlation fields, durable outbox delivery, Ticket Thread mapping, and dashboard visibility.</p>
+      </div>
+      <div class="card">
         <h3>Dashboard</h3>
-        <p>Enterprise dashboard for applications, bots, jobs, ServiceNow queues, evidence dialogs, screenshots, health polling, status colors, and live activity.</p>
+        <p>Enterprise dashboard for applications, bots, jobs, ServiceNow queues, Slack requests/outbox/thread mappings, evidence dialogs, inline screenshot/transcript carousel, health polling, status colors, and live activity.</p>
       </div>
       <div class="card">
         <h3>Demo Operations</h3>
-        <p>Validated runbook: start backend/frontend, run Windows script, create incident through CLI, sync intake, monitor bot job, verify evidence, run writeback.</p>
+        <p>Validated runbook: start backend/frontend, create incidents through CLI, sync intake, run Windows or mainframe bot, verify evidence, and run targeted writeback by job ID.</p>
       </div>
     </div>
   </section>
@@ -1277,13 +1406,18 @@ erDiagram
           </tr>
           <tr>
             <td><strong>Recipes</strong></td>
-            <td>Payroll recipes embedded in the Windows bot.</td>
-            <td>Versioned recipe packages, simulator tests, rollout controls, and reusable runtime primitives.</td>
+            <td>Payroll desktop recipes and TK4/RAKF mainframe recipes embedded in runtime bots.</td>
+            <td>Versioned recipe packages, simulator tests, terminal/desktop state-machine tests, rollout controls, and reusable runtime primitives.</td>
           </tr>
           <tr>
             <td><strong>ServiceNow</strong></td>
             <td>Polling, attachment parsing, work notes, close/escalate.</td>
             <td>Assignment governance, attachment writeback, retry policy, and richer operational dashboards.</td>
+          </tr>
+          <tr>
+            <td><strong>Slack</strong></td>
+            <td>Socket Mode commands, structured intake, confirmation, durable outbox, and ticket-thread live feed.</td>
+            <td>Production Slack app review, supervised worker deployment, richer Block Kit messages, channel governance, and retention policy.</td>
           </tr>
         </tbody>
       </table>
@@ -1291,8 +1425,8 @@ erDiagram
   </section>
 
   <footer class="footer">
-    <span>Access Automation Platform | Payroll Bot POC Architecture</span>
-    <span>Updated: 2026-06-17</span>
+    <span>Access Automation Platform | Runtime Bot POC Architecture</span>
+    <span>Updated: 2026-06-19</span>
   </footer>
 </main>
 

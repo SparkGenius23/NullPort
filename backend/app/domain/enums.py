@@ -64,3 +64,31 @@ TERMINAL_JOB_STATUSES = {
 
 
 RETRYABLE_JOB_STATUSES = {JobStatus.TECHNICAL_ERROR}
+
+
+class SlackAccessRequestStatus(StrEnum):
+    DRAFT = "draft"
+    PREVIEWED = "previewed"
+    CANCELLED = "cancelled"
+    CONFIRMED = "confirmed"
+    SERVICENOW_CREATED = "servicenow_created"
+    INTAKE_SYNCED = "intake_synced"
+    JOB_QUEUED = "job_queued"
+    COMPLETED = "completed"
+    ESCALATED = "escalated"
+    FAILED = "failed"
+
+
+class SlackOutboxStatus(StrEnum):
+    PENDING = "pending"
+    SENDING = "sending"
+    SENT = "sent"
+    RETRY_SCHEDULED = "retry_scheduled"
+    FAILED = "failed"
+
+
+class SlackOutboxOperation(StrEnum):
+    POST_PARENT = "post_parent"
+    POST_THREAD_REPLY = "post_thread_reply"
+    UPDATE_PARENT = "update_parent"
+    EPHEMERAL_RESPONSE = "ephemeral_response"

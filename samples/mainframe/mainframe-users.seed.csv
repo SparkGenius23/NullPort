@@ -1,0 +1,4 @@
+mainframe_user,display_name,status,groups,notes
+ZZZ1009,Bhavesh Mainframe Demo,active,,Grant scenario user without PAYROLL
+ZZZ1008,Payroll Batch Operator,active,USER;PAYROLL,Revoke scenario user with PAYROLL
+ZZZ1010,Inactive Auditor,revoked,TSOUSER,Negative fixture for future disabled-user checks

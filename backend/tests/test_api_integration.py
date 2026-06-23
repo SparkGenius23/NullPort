@@ -152,6 +152,14 @@ def test_bot_claim_filters_supported_apps_and_recipes():
     anyio.run(_bot_claim_filters_supported_apps_and_recipes)
 
 
+def test_mainframe_bot_claims_mainframe_recipe_only():
+    anyio.run(_mainframe_bot_claims_mainframe_recipe_only)
+
+
+def test_agent_with_active_job_does_not_claim_another_job():
+    anyio.run(_agent_with_active_job_does_not_claim_another_job)
+
+
 async def _bot_claim_filters_supported_apps_and_recipes():
     async with app_client() as client:
         for app_key, display_name in [
@@ -218,6 +226,135 @@ async def _bot_claim_filters_supported_apps_and_recipes():
         claimed_jobs = claim_response.json()["jobs"]
         assert [job["id"] for job in claimed_jobs] == [payroll_job["id"]]
         assert claimed_jobs[0]["id"] != expense_job["id"]
+
+
+async def _mainframe_bot_claims_mainframe_recipe_only():
+    async with app_client() as client:
+        for app in [
+            {
+                "app_key": "mainframe_racf_demo",
+                "display_name": "Mainframe RACF Demo",
+                "runtime_type": "mainframe_3270",
+                "required_capability": "mainframe_3270",
+                "active_recipe": "mf_racf_grant_user",
+            },
+            {
+                "app_key": "payroll_management",
+                "display_name": "Payroll Management App",
+                "runtime_type": "desktop_fla_ui",
+                "required_capability": "desktop_fla_ui",
+                "active_recipe": "standard_grant_role",
+            },
+        ]:
+            response = await client.post("/api/v1/applications", json=app)
+            assert response.status_code == 201
+
+        token = (
+            await client.post(
+                "/api/v1/agents/register",
+                json={
+                    "name": "mainframe-bot-01",
+                    "hostname": "linux-bot-01",
+                    "os": "linux",
+                    "capabilities": ["mainframe_3270"],
+                    "supported_app_keys": ["mainframe_racf_demo"],
+                    "supported_recipe_keys": ["mf_racf_grant_user", "mf_racf_revoke_user"],
+                },
+            )
+        ).json()["token"]
+
+        mainframe_job = (
+            await client.post(
+                "/api/v1/jobs",
+                json={
+                    "app_key": "mainframe_racf_demo",
+                    "action": "grant",
+                    "user_ref": {"employee_id": "ZZZ1009"},
+                    "entitlement_ref": {"role": "PAYROLL"},
+                    "recipe_key": "mf_racf_grant_user",
+                },
+            )
+        ).json()
+        payroll_job = (
+            await client.post(
+                "/api/v1/jobs",
+                json={
+                    "app_key": "payroll_management",
+                    "action": "grant",
+                    "user_ref": {"employee_id": "E1007"},
+                    "entitlement_ref": {"role": "Payroll Viewer"},
+                    "recipe_key": "standard_grant_role",
+                },
+            )
+        ).json()
+
+        claim_response = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 10},
+            headers={"X-Agent-Token": token},
+        )
+        assert claim_response.status_code == 200
+        claimed_jobs = claim_response.json()["jobs"]
+        assert [job["id"] for job in claimed_jobs] == [mainframe_job["id"]]
+        assert claimed_jobs[0]["id"] != payroll_job["id"]
+
+
+async def _agent_with_active_job_does_not_claim_another_job():
+    async with app_client() as client:
+        response = await client.post(
+            "/api/v1/applications",
+            json={
+                "app_key": "payroll_management",
+                "display_name": "Payroll Management App",
+                "runtime_type": "desktop_fla_ui",
+                "required_capability": "desktop_fla_ui",
+                "active_recipe": "standard_grant_role",
+            },
+        )
+        assert response.status_code == 201
+
+        token = (
+            await client.post(
+                "/api/v1/agents/register",
+                json={
+                    "name": "payroll-bot-01",
+                    "hostname": "win-vm-01",
+                    "os": "windows",
+                    "capabilities": ["desktop_fla_ui"],
+                    "supported_app_keys": ["payroll_management"],
+                    "supported_recipe_keys": ["standard_grant_role"],
+                },
+            )
+        ).json()["token"]
+
+        for employee_id in ["E1007", "E1008"]:
+            response = await client.post(
+                "/api/v1/jobs",
+                json={
+                    "app_key": "payroll_management",
+                    "action": "grant",
+                    "user_ref": {"employee_id": employee_id},
+                    "entitlement_ref": {"role": "Payroll Viewer"},
+                    "recipe_key": "standard_grant_role",
+                },
+            )
+            assert response.status_code == 201
+
+        first_claim = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 10},
+            headers={"X-Agent-Token": token},
+        )
+        assert first_claim.status_code == 200
+        assert len(first_claim.json()["jobs"]) == 1
+
+        second_claim = await client.post(
+            "/api/v1/agent/jobs/claim",
+            json={"limit": 10},
+            headers={"X-Agent-Token": token},
+        )
+        assert second_claim.status_code == 200
+        assert second_claim.json()["jobs"] == []
 
 
 async def _remove_technical_error_escalates_without_retry():

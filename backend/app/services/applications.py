@@ -10,6 +10,7 @@ from app.services.exceptions import ConflictError, NotFoundError
 
 
 PAYROLL_APP_KEY = "payroll_management"
+MAINFRAME_APP_KEY = "mainframe_racf_demo"
 PAYROLL_RECIPES = [
     {
         "key": "standard_grant_role",
@@ -37,6 +38,68 @@ PAYROLL_RECIPES = [
         "requires_confirmation": True,
     },
 ]
+PAYROLL_SLACK_REQUEST_OPTIONS = [
+    {
+        "label": "Grant Payroll Viewer",
+        "action": Action.GRANT.value,
+        "entitlement": "Payroll Viewer",
+        "entitlement_type": "role",
+        "recipe_key": "standard_grant_role",
+    },
+    {
+        "label": "Remove Payroll Viewer",
+        "action": Action.REMOVE.value,
+        "entitlement": "Payroll Viewer",
+        "entitlement_type": "role",
+        "recipe_key": "standard_remove_role",
+    },
+    {
+        "label": "Grant Payroll Admin",
+        "action": Action.GRANT.value,
+        "entitlement": "Payroll Admin",
+        "entitlement_type": "role",
+        "recipe_key": "elevated_grant_payroll_admin_confirm",
+    },
+    {
+        "label": "Disable account",
+        "action": Action.DISABLE.value,
+        "entitlement": "",
+        "entitlement_type": "account",
+        "recipe_key": "disable_account_confirm",
+    },
+]
+MAINFRAME_RECIPES = [
+    {
+        "key": "mf_racf_grant_user",
+        "label": "RACF grant group access",
+        "actions": [Action.GRANT.value],
+        "requires_confirmation": False,
+        "source_recipe": "MF-001",
+    },
+    {
+        "key": "mf_racf_revoke_user",
+        "label": "RACF revoke group access",
+        "actions": [Action.REMOVE.value],
+        "requires_confirmation": False,
+        "source_recipe": "MF-002",
+    },
+]
+MAINFRAME_SLACK_REQUEST_OPTIONS = [
+    {
+        "label": "Grant PAYROLL group",
+        "action": Action.GRANT.value,
+        "entitlement": "PAYROLL",
+        "entitlement_type": "group",
+        "recipe_key": "mf_racf_grant_user",
+    },
+    {
+        "label": "Revoke PAYROLL group",
+        "action": Action.REMOVE.value,
+        "entitlement": "PAYROLL",
+        "entitlement_type": "group",
+        "recipe_key": "mf_racf_revoke_user",
+    },
+]
 
 
 async def create_application(session: AsyncSession, data: ApplicationCreate) -> TargetApplication:
@@ -62,6 +125,7 @@ async def create_application(session: AsyncSession, data: ApplicationCreate) -> 
 
 async def list_applications(session: AsyncSession) -> list[TargetApplication]:
     await ensure_payroll_demo_application(session)
+    await ensure_mainframe_demo_application(session)
     result = await session.execute(select(TargetApplication).order_by(TargetApplication.app_key))
     return list(result.scalars())
 
@@ -99,6 +163,8 @@ async def ensure_payroll_demo_application(session: AsyncSession) -> TargetApplic
         "assigned_bot": "payroll-bot-01",
         "capabilities": ["desktop_fla_ui"],
         "recipes": PAYROLL_RECIPES,
+        "slack_requestable": True,
+        "request_options": PAYROLL_SLACK_REQUEST_OPTIONS,
         "demo_dataset": "payroll-users.csv",
     }
     if existing:
@@ -138,6 +204,62 @@ async def ensure_payroll_demo_application(session: AsyncSession) -> TargetApplic
         required_capability="desktop_fla_ui",
         allowed_actions=[Action.DISABLE.value, Action.GRANT.value, Action.REMOVE.value],
         active_recipe="standard_grant_role",
+        config=config,
+        enabled=True,
+    )
+    session.add(app)
+    await session.commit()
+    await session.refresh(app)
+    return app
+
+
+async def ensure_mainframe_demo_application(session: AsyncSession) -> TargetApplication:
+    existing = await get_application_by_key(session, MAINFRAME_APP_KEY, raise_if_missing=False)
+    config = {
+        "assigned_bot": "mainframe-bot-01",
+        "capabilities": ["mainframe_3270"],
+        "recipes": MAINFRAME_RECIPES,
+        "slack_requestable": True,
+        "request_options": MAINFRAME_SLACK_REQUEST_OPTIONS,
+        "demo_target": "TK5/TK4 Hercules over TN3270",
+    }
+    if existing:
+        changed = False
+        if existing.display_name != "Mainframe RACF Demo":
+            existing.display_name = "Mainframe RACF Demo"
+            changed = True
+        if existing.runtime_type != RuntimeType.MAINFRAME_3270.value:
+            existing.runtime_type = RuntimeType.MAINFRAME_3270.value
+            changed = True
+        if existing.required_capability != "mainframe_3270":
+            existing.required_capability = "mainframe_3270"
+            changed = True
+        allowed = {Action.GRANT.value, Action.REMOVE.value}
+        if set(existing.allowed_actions or []) != allowed:
+            existing.allowed_actions = sorted(allowed)
+            changed = True
+        merged_config = {**(existing.config or {}), **config}
+        if existing.config != merged_config:
+            existing.config = merged_config
+            changed = True
+        if existing.active_recipe != "mf_racf_grant_user":
+            existing.active_recipe = "mf_racf_grant_user"
+            changed = True
+        if not existing.enabled:
+            existing.enabled = True
+            changed = True
+        if changed:
+            await session.commit()
+            await session.refresh(existing)
+        return existing
+
+    app = TargetApplication(
+        app_key=MAINFRAME_APP_KEY,
+        display_name="Mainframe RACF Demo",
+        runtime_type=RuntimeType.MAINFRAME_3270.value,
+        required_capability="mainframe_3270",
+        allowed_actions=[Action.GRANT.value, Action.REMOVE.value],
+        active_recipe="mf_racf_grant_user",
         config=config,
         enabled=True,
     )

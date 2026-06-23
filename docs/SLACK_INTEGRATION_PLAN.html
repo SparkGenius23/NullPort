@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slack Integration Plan</title>
+  <style>
+    body { font-family: Arial, sans-serif; line-height: 1.5; margin: 2rem; max-width: 1000px; color: #111827; }
+    h1, h2, h3 { color: #0f172a; }
+    a { color: #0f766e; }
+    code, pre { background: #f3f4f6; border-radius: 4px; }
+    code { padding: 0.1rem 0.25rem; }
+    pre { padding: 1rem; overflow-x: auto; }
+    .note { border-left: 4px solid #0f766e; padding-left: 1rem; color: #374151; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Slack Integration Plan</h1>
+  <p><strong>Date:</strong> 2026-06-19</p>
+  <p class="note">Slack is a product communication surface for request intake,
+  guidance, and operational visibility. ServiceNow remains the ticket system of
+  record, and automation continues through the existing intake, job, bot,
+  evidence, and writeback pipeline.</p>
+
+  <h2>Goals</h2>
+  <ul>
+    <li>Show a stakeholder/team live feed of platform-tracked tickets.</li>
+    <li>Let users create structured access requests from Slack without Excel.</li>
+    <li>Preview the expected automation before creating a ServiceNow ticket.</li>
+    <li>Create ServiceNow tickets only after requester confirmation.</li>
+    <li>Reuse existing ServiceNow intake, job queue, bot execution, evidence, and writeback behavior.</li>
+  </ul>
+
+  <h2>Non-Goals</h2>
+  <ul>
+    <li>No LLM parsing in the MVP.</li>
+    <li>Slack does not approve access.</li>
+    <li>Slack does not create automation jobs directly.</li>
+    <li>Slack does not replace ServiceNow, the dashboard, or the evidence store.</li>
+    <li>Slack does not expose retry, cancel, escalation, or evidence download commands in the MVP.</li>
+  </ul>
+
+  <h2>Commands</h2>
+  <p>Canonical command: <code>/aap</code>.</p>
+  <pre><code>/aap help
+/aap options
+/aap request
+/aap status INC0010022
+/aap tickets</code></pre>
+  <p>Mentions are secondary and must use deterministic <code>key=value</code> fields:</p>
+  <pre><code>@access-bot request app=payroll_management employee=E1007 action=grant role="Payroll Viewer"</code></pre>
+
+  <h2>Request Intake Flow</h2>
+  <pre><code>/aap request
+  -> Slack modal collects structured fields
+  -> backend creates Slack Access Request
+  -> backend validates supported app/action/entitlement
+  -> backend shows Confirmation Preview
+  -> requester clicks "Confirm and create ServiceNow ticket"
+  -> backend creates ServiceNow ticket with structured text fields
+  -> backend attempts targeted intake sync
+  -> existing intake creates AutomationJob
+  -> bot claims and executes job
+  -> ServiceNow writeback closes or escalates
+  -> Slack Ticket Thread shows milestone updates</code></pre>
+
+  <h2>Confirmation Preview</h2>
+  <p>The preview should show application, target user, action, entitlement,
+  recipe key, expected automation path, requester/source details, and business
+  reason. Buttons should be:</p>
+  <pre><code>Confirm and create ServiceNow ticket
+Edit request
+Cancel</code></pre>
+  <p>Avoid wording such as "Approve" or "Run now".</p>
+
+  <h2>ServiceNow Ticket Shape</h2>
+  <p>Slack-created ServiceNow tickets use structured text, not generated Excel attachments.</p>
+  <pre><code>IAM POC Slack automation request.
+source=slack
+slack_request_id=&lt;id&gt;
+slack_workspace_id=&lt;workspace-id&gt;
+slack_channel_id=&lt;channel-id&gt;
+slack_user_id=&lt;user-id&gt;
+requested_by=&lt;display-name&gt;
+app=payroll_management
+employee=E1007
+email=e1007@example.test
+action=grant
+role=Payroll Viewer
+reason=&lt;business reason&gt;
+target_bot=&lt;optional demo bot&gt;</code></pre>
+
+  <h2>Live Feed</h2>
+  <p>The live feed covers all platform-tracked tickets, not only Slack-created requests.</p>
+  <pre><code>INC0010025 | ServiceNow | Mainframe PAYROLL revoke | queued</code></pre>
+  <p>Milestones go into the ticket thread:</p>
+  <pre><code>Parsed request from ticket text
+Job queued: mf_racf_revoke_user
+Claimed by mainframe-bot-01
+Terminal evidence captured: 8 artifacts
+ServiceNow writeback complete: resolved</code></pre>
+
+  <h2>Data Model Sketch</h2>
+  <pre><code>slack_access_requests
+  id, status, workspace_id, channel_id, user_id, input_payload,
+  normalized_payload, preview_payload, servicenow_number,
+  servicenow_sys_id, created_job_ids, last_error, created_at, updated_at
+
+slack_outbox_items
+  id, status, event_source_type, event_source_id, ticket_number,
+  channel_id, parent_message_ts, thread_ts, operation, payload,
+  attempts, next_attempt_at, last_error, sent_at, created_at, updated_at
+
+slack_ticket_threads
+  id, ticket_number, servicenow_sys_id, origin, channel_id,
+  parent_message_ts, thread_ts, latest_status, created_at, updated_at</code></pre>
+
+  <h2>Backend Shape</h2>
+  <pre><code>backend/app/services/slack.py
+backend/app/workers/slack_outbox_worker.py
+backend/app/workers/slack_socket_worker.py
+backend/app/api/slack.py       future production HTTP endpoint</code></pre>
+  <p>Local POC uses Socket Mode. Production can later expose HTTPS request URLs
+  while reusing the same service layer.</p>
+
+  <h2>Implementation Slices</h2>
+  <h3>Slice 1: Outbound Live Feed</h3>
+  <ul>
+    <li>Add Slack config/client, Slack Outbox, Ticket Thread mapping, milestone mapper, and dashboard outbox health.</li>
+  </ul>
+  <h3>Slice 2: Read-Only Commands</h3>
+  <ul>
+    <li>Add Socket Mode worker and implement <code>/aap help</code>, <code>/aap options</code>, <code>/aap status</code>, and <code>/aap tickets</code>.</li>
+  </ul>
+  <h3>Slice 3: Structured Request Intake</h3>
+  <ul>
+    <li>Add Slack Access Request records, modal intake, deterministic mention shortcut, confirmation preview, ServiceNow creation, targeted intake sync, and correlation.</li>
+  </ul>
+
+  <h2>Demo Checklist</h2>
+  <ol>
+    <li>Start backend, frontend, ServiceNow connectivity, and one automation bot.</li>
+    <li>Start Slack outbox worker and Socket Mode worker.</li>
+    <li>Run <code>/aap help</code>, <code>/aap options</code>, and <code>/aap status &lt;INC&gt;</code>.</li>
+    <li>Create a ServiceNow/CLI ticket and confirm a Ticket Thread appears.</li>
+    <li>Run <code>/aap request</code>, confirm the preview, and create the ServiceNow ticket.</li>
+    <li>Confirm intake queues a job, the bot executes, ServiceNow writes back, and Slack shows final state.</li>
+  </ol>
+</main>
+</body>
+</html>

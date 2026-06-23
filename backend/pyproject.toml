@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "FastAPI control plane for non-connected access automation agents."
 requires-python = ">=3.12"
 dependencies = [
+  "aiohttp>=3.9",
   "alembic>=1.13",
   "asyncpg>=0.29",
   "fastapi>=0.115",
@@ -11,6 +12,8 @@ dependencies = [
   "pydantic>=2.8",
   "pydantic-settings>=2.4",
   "python-multipart>=0.0.9",
+  "slack-bolt>=1.23",
+  "slack-sdk>=3.33",
   "sqlalchemy>=2.0",
   "uvicorn[standard]>=0.30",
 ]
@@ -34,4 +37,3 @@ packages = ["app"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
-

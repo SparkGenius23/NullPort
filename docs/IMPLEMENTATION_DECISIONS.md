@@ -407,3 +407,39 @@ Reason:
 - Windows can block or prompt when launching executables directly from a mapped
   Samba drive. Launching the demo app, sidecar, and agent from local temp avoids
   that prompt while keeping source/build inputs on the shared drive.
+
+## 23. Mainframe TN3270 MVP
+
+Decision: add `mainframe_3270` as a runtime capability using a Python bot under
+`agents/mainframe`, with `py3270`/`s3270` as the default driver and `tnz`
+available only as an alternate experiment.
+
+Decision: keep mainframe work in the existing `bot_job_queue` and ServiceNow
+intake/writeback queues. Do not add a separate physical mainframe queue for the
+MVP.
+
+Decision: cap each claim response to one job and block additional claims while a
+bot has an active non-expired `claimed` or `running` lease.
+
+Decision: use a TK4/RAKF-specific recipe by default. The recipe edits
+`SYS1.SECURE.CNTL(USERS)` through TSO `EDIT` and activates changes with
+`/S RAKFUSER` through the Hercules console. RACF-style `LISTUSER`, `CONNECT`,
+and `REMOVE` templates remain available only in `AAP_MAINFRAME_RECIPE_MODE=commands`.
+
+Decision: make writeback targetable by `job_id`, `ticket_id`, or ServiceNow
+`number` so testing one incident does not write back older queued tickets.
+
+Reason:
+
+- The same control plane should support Windows desktop and mainframe runtimes
+  through capabilities and recipe keys, not separate queue infrastructure.
+- Stock TK4 does not provide the RACF TSO commands used as early placeholders.
+  It stores user/group rows in RAKF fixed-width tables.
+- 3270 automation is stateful. The bot must handle splash screens, logon
+  prompts, the TSO Applications menu, held-output `***` prompts, `READY`, and
+  editor state before each recipe.
+- TK4/RAKF masks password fields after activation, so verification must use
+  stable user/group keys rather than full row text.
+- Back-to-back operation is safer as repeated one-job claim/process cycles in
+  one bot process. That matches the current deployment assumption of one bot
+  serving one queue lane at a time.

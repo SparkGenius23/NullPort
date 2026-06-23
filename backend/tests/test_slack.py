@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+import anyio
+import respx
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.config import Settings
+from app.db.base import Base
+from app.db.models import AutomationJob, SlackOutboxItem, SlackTicketThread
+from app.domain.enums import SlackOutboxOperation, SlackOutboxStatus
+from app.services import slack
+
+
+TEST_DATABASE_URL = os.environ.get(
+    "AAP_TEST_DATABASE_URL",
+    "postgresql+asyncpg://access:access@127.0.0.1:5432/access_automation",
+)
+
+
+def test_slack_supported_options_and_preview():
+    anyio.run(_slack_supported_options_and_preview)
+
+
+def test_slack_confirm_creates_servicenow_ticket_and_correlates_job():
+    anyio.run(_slack_confirm_creates_servicenow_ticket_and_correlates_job)
+
+
+def test_slack_outbox_posts_parent_and_updates_thread():
+    anyio.run(_slack_outbox_posts_parent_and_updates_thread)
+
+
+async def _slack_supported_options_and_preview():
+    async with test_session() as session:
+        options = await slack.supported_options(session)
+        assert {option["app_key"] for option in options} == {"mainframe_racf_demo", "payroll_management"}
+        assert any(option["recipe_key"] == "standard_grant_role" for option in options)
+        assert any(option["recipe_key"] == "mf_racf_revoke_user" for option in options)
+
+        request = await slack.create_access_request(
+            session,
+            context=slack.SlackContext(
+                workspace_id="T1",
+                channel_id="C1",
+                user_id="U1",
+                user_name="Bhavesh",
+            ),
+            fields={
+                "app": "payroll_management",
+                "employee": "E1007",
+                "action": "grant",
+                "role": "Payroll Viewer",
+                "reason": "demo access",
+            },
+            settings=Settings(slack_allowed_requester_ids="U1"),
+        )
+
+        assert request.status == "previewed"
+        assert request.normalized_payload["recipe_key"] == "standard_grant_role"
+        assert "Confirm and create ServiceNow ticket" in slack.preview_text(request)
+
+
+async def _slack_confirm_creates_servicenow_ticket_and_correlates_job():
+    async with test_session() as session:
+        settings = Settings(
+            servicenow_instance_url="https://dev.example.service-now.com",
+            servicenow_username="admin",
+            servicenow_password="secret",
+            servicenow_table="incident",
+            slack_allowed_requester_ids="U1",
+        )
+        request = await slack.create_access_request(
+            session,
+            context=slack.SlackContext(workspace_id="T1", channel_id="C1", user_id="U1", user_name="Bhavesh"),
+            fields={
+                "app": "payroll_management",
+                "employee": "E1007",
+                "email": "e1007@example.test",
+                "action": "grant",
+                "role": "Payroll Viewer",
+                "reason": "demo access",
+            },
+            settings=settings,
+        )
+        record = {
+            "number": "INC0090001",
+            "sys_id": {"display_value": "slack123", "value": "slack123"},
+            "short_description": "IAM POC | app=payroll_management | employee=E1007 | action=grant | role=Payroll Viewer | source=slack",
+            "description": "\n".join(
+                [
+                    "IAM POC Slack automation request.",
+                    "source=slack",
+                    f"slack_request_id={request.id}",
+                    "slack_workspace_id=T1",
+                    "slack_channel_id=C1",
+                    "slack_user_id=U1",
+                    "requested_by=Bhavesh",
+                    "app=payroll_management",
+                    "employee=E1007",
+                    "email=e1007@example.test",
+                    "action=grant",
+                    "role=Payroll Viewer",
+                    "reason=demo access",
+                ]
+            ),
+            "state": {"display_value": "New", "value": "1"},
+            "assignment_group": {"display_value": "IAM Ops", "value": "grp1"},
+            "opened_by": {"display_value": "Bhavesh", "value": "user1"},
+        }
+
+        with respx.mock(assert_all_called=True) as router:
+            router.post("https://dev.example.service-now.com/api/now/table/incident").respond(
+                json={"result": {"number": "INC0090001", "sys_id": "slack123"}}
+            )
+            router.get("https://dev.example.service-now.com/api/now/table/incident").respond(json={"result": [record]})
+            router.get("https://dev.example.service-now.com/api/now/attachment").respond(json={"result": []})
+
+            confirmed = await slack.confirm_access_request(session, request.id, settings=settings)
+
+        jobs = list((await session.execute(select(AutomationJob))).scalars())
+        assert confirmed.servicenow_number == "INC0090001"
+        assert confirmed.status == "job_queued"
+        assert len(jobs) == 1
+        assert jobs[0].source_ref["request_source"] == "slack"
+        assert jobs[0].source_ref["slack_request_id"] == request.id
+
+
+async def _slack_outbox_posts_parent_and_updates_thread():
+    async with test_session() as session:
+        thread = SlackTicketThread(
+            ticket_number="INC0090002",
+            servicenow_sys_id="abc123",
+            origin="ServiceNow",
+            channel_id="C1",
+            latest_status="synced",
+        )
+        session.add(thread)
+        await session.flush()
+        await slack.enqueue_outbox(
+            session,
+            operation=SlackOutboxOperation.POST_PARENT,
+            channel_id="C1",
+            ticket_number="INC0090002",
+            payload={"text": "INC0090002 | ServiceNow | request | synced", "thread_id": thread.id},
+        )
+        await session.commit()
+
+        sent = await slack.process_outbox_once(session, client=FakeSlackClient(), settings=Settings(slack_bot_token="xoxb-test"))
+
+        items = list((await session.execute(select(SlackOutboxItem))).scalars())
+        refreshed_thread = await session.get(SlackTicketThread, thread.id)
+        assert sent == 1
+        assert items[0].status == SlackOutboxStatus.SENT.value
+        assert refreshed_thread is not None
+        assert refreshed_thread.parent_message_ts == "123.456"
+        assert refreshed_thread.thread_ts == "123.456"
+
+
+class FakeSlackClient:
+    async def call(self, method: str, payload: dict):
+        assert method == "chat.postMessage"
+        assert payload["channel"] == "C1"
+        return {"ok": True, "ts": "123.456"}
+
+
+class test_session:
+    def __init__(self) -> None:
+        self.schema = f"aap_test_{uuid4().hex}"
+        self.engine = create_async_engine(TEST_DATABASE_URL)
+        self.session_factory = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.session = None
+
+    async def __aenter__(self):
+        async with self.engine.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA "{self.schema}"'))
+            await conn.execute(text(f'SET search_path TO "{self.schema}"'))
+            await conn.run_sync(Base.metadata.create_all)
+        self.session = self.session_factory()
+        await self.session.execute(text(f'SET search_path TO "{self.schema}"'))
+        return self.session
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        if self.session:
+            await self.session.close()
+        async with self.engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
+        await self.engine.dispose()

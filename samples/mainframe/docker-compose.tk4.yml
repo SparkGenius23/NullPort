@@ -1,0 +1,8 @@
+services:
+  tk4:
+    build:
+      context: https://github.com/skunklabz/tk4-hercules.git
+    ports:
+      - "3270:3270"
+      - "8038:8038"
+    restart: unless-stopped

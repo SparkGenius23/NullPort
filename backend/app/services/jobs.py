@@ -17,7 +17,13 @@ from app.db.models import (
 )
 from app.domain.enums import Action, EventType, JobStatus, TERMINAL_JOB_STATUSES
 from app.domain.schemas import JobCompleteRequest, JobCreate, JobEventCreate, JobFailRequest
-from app.services.applications import ensure_action_allowed, get_application, get_application_by_key
+from app.services.applications import (
+    MAINFRAME_APP_KEY,
+    PAYROLL_APP_KEY,
+    ensure_action_allowed,
+    get_application,
+    get_application_by_key,
+)
 from app.services.exceptions import ConflictError, ForbiddenError, NotFoundError
 
 
@@ -25,6 +31,27 @@ CLAIMABLE_STATUSES = {
     JobStatus.QUEUED.value,
     JobStatus.RETRY_SCHEDULED.value,
 }
+
+
+async def _enqueue_slack_job_event(
+    session: AsyncSession,
+    job: AutomationJob,
+    event: AutomationJobEvent,
+) -> None:
+    try:
+        await session.flush()
+        from app.services import slack
+
+        await slack.enqueue_job_event_milestone(
+            session,
+            job,
+            event_source_id=event.id,
+            event_type=event.event_type,
+            message=event.message,
+        )
+    except Exception:
+        # Slack is visibility-only; never fail job state changes because Slack failed.
+        pass
 
 
 async def create_job(session: AsyncSession, data: JobCreate) -> AutomationJob:
@@ -105,9 +132,21 @@ async def claim_jobs(
     lease_seconds: int | None = None,
 ) -> list[AutomationJob]:
     now = utcnow()
+    limit = 1
     lease = timedelta(seconds=lease_seconds or get_settings().default_job_lease_seconds)
     capabilities = set(agent.capabilities or [])
     if not capabilities:
+        return []
+
+    active_result = await session.execute(
+        select(AutomationJob.id).where(
+            AutomationJob.claimed_by_agent_id == agent.id,
+            AutomationJob.status.in_([JobStatus.CLAIMED.value, JobStatus.RUNNING.value]),
+            AutomationJob.claimed_until.is_not(None),
+            AutomationJob.claimed_until >= now,
+        )
+    )
+    if active_result.first() is not None:
         return []
 
     claimable = or_(
@@ -145,15 +184,15 @@ async def claim_jobs(
         job.claimed_by_agent_id = agent.id
         job.claimed_until = now + lease
         job.attempts += 1
-        session.add(
-            AutomationJobEvent(
-                job_id=job.id,
-                agent_id=agent.id,
-                event_type=EventType.CLAIMED.value,
-                message=f"claimed by {agent.name}",
-                payload={"lease_seconds": int(lease.total_seconds()), "attempt": job.attempts},
-            )
+        event = AutomationJobEvent(
+            job_id=job.id,
+            agent_id=agent.id,
+            event_type=EventType.CLAIMED.value,
+            message=f"claimed by {agent.name}",
+            payload={"lease_seconds": int(lease.total_seconds()), "attempt": job.attempts},
         )
+        session.add(event)
+        await _enqueue_slack_job_event(session, job, event)
 
     await session.commit()
     for job in jobs:
@@ -181,6 +220,7 @@ async def append_job_event(
         payload=event.payload,
     )
     session.add(row)
+    await _enqueue_slack_job_event(session, job, row)
     await session.commit()
     await session.refresh(row)
     return row
@@ -228,15 +268,15 @@ async def complete_job(
             evidence_ids=data.evidence_ids,
         )
     )
-    session.add(
-        AutomationJobEvent(
-            job_id=job.id,
-            agent_id=agent.id,
-            event_type=EventType.COMPLETED.value,
-            message=data.message,
-            payload={"status": status.value, "evidence_ids": data.evidence_ids},
-        )
+    event = AutomationJobEvent(
+        job_id=job.id,
+        agent_id=agent.id,
+        event_type=EventType.COMPLETED.value,
+        message=data.message,
+        payload={"status": status.value, "evidence_ids": data.evidence_ids},
     )
+    session.add(event)
+    await _enqueue_slack_job_event(session, job, event)
     await session.commit()
     await session.refresh(job)
     return job
@@ -279,19 +319,19 @@ async def fail_job(
                 raw=data.raw,
             )
         )
-    session.add(
-        AutomationJobEvent(
-            job_id=job.id,
-            agent_id=agent.id,
-            event_type=EventType.FAILED.value,
-            message=data.message,
-            payload={
-                "reported_status": status.value,
-                "stored_status": final_status.value,
-                "retry_scheduled": retry_scheduled,
-            },
-        )
+    event = AutomationJobEvent(
+        job_id=job.id,
+        agent_id=agent.id,
+        event_type=EventType.FAILED.value,
+        message=data.message,
+        payload={
+            "reported_status": status.value,
+            "stored_status": final_status.value,
+            "retry_scheduled": retry_scheduled,
+        },
     )
+    session.add(event)
+    await _enqueue_slack_job_event(session, job, event)
     await session.commit()
     await session.refresh(job)
     return job
@@ -304,7 +344,7 @@ def ensure_agent_owns_job(agent: AutomationAgent, job: AutomationJob) -> None:
 
 def resolve_recipe_key(app: TargetApplication, action: Action, entitlement_ref: dict) -> str:
     role = str(entitlement_ref.get("role", ""))
-    if app.app_key == "payroll_management":
+    if app.app_key == PAYROLL_APP_KEY:
         if action == Action.GRANT and role.lower() == "payroll admin":
             return "elevated_grant_payroll_admin_confirm"
         if action == Action.GRANT:
@@ -313,6 +353,11 @@ def resolve_recipe_key(app: TargetApplication, action: Action, entitlement_ref: 
             return "standard_remove_role"
         if action == Action.DISABLE:
             return "disable_account_confirm"
+    if app.app_key == MAINFRAME_APP_KEY:
+        if action == Action.GRANT:
+            return "mf_racf_grant_user"
+        if action == Action.REMOVE:
+            return "mf_racf_revoke_user"
     return app.active_recipe or "default"
 
 

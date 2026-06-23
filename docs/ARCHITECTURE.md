@@ -1,6 +1,6 @@
 # Access Automation Platform Architecture
 
-Date: 2026-06-16
+Date: 2026-06-19
 
 ## 1. Product Framing
 
@@ -19,6 +19,11 @@ The platform is designed for systems that do not have a usable connector or API:
 - Mainframe / 3270 systems.
 - Future runtimes such as SAP GUI, Oracle Forms, terminal apps, and custom
   internal tools.
+
+The Slack MVP is a control-plane surface, not a runtime target. It gives
+requesters and stakeholders structured `/aap` commands, a confirmation step,
+ticket/job status lookup, and a live Ticket Thread feed while ServiceNow remains
+the durable system of record.
 
 ## 2. Decisions From Architecture Interview
 
@@ -159,6 +164,20 @@ Reason:
 - Proves the hardest claim: automation of an app with no API, no browser DOM,
   and no SailPoint connector.
 
+### 2.11.1 Second Demo Flow
+
+Chosen second demo: mainframe TN3270 automation against a local TK4/TK5
+Hercules target.
+
+Reason:
+
+- Proves the same control plane can route work to a non-Windows runtime.
+- Exercises terminal automation, fixed-width host tables, console activation,
+  and terminal evidence.
+- Keeps the mainframe-specific implementation in an agent package while reusing
+  the same ServiceNow intake queue, bot job queue, evidence model, and
+  writeback queue.
+
 ### 2.12 Evidence
 
 Chosen evidence flow:
@@ -229,9 +248,27 @@ Chosen first intake: ServiceNow polling of approved tickets and attachments.
 The adapter should create the same internal jobs as manual/API intake. This
 keeps the core platform independent of ServiceNow.
 
+### 2.19 Slack Surface
+
+Chosen Slack scope: structured intake, explicit confirmation, ticket lookup, and
+live feed.
+
+Slack does not create jobs directly. A confirmed Slack Access Request creates a
+ServiceNow ticket with correlation fields, then targeted ServiceNow intake parses
+that ticket through the same code path as spreadsheet-backed incidents. Slack
+notifications are delivered through durable `slack_outbox_items`; Slack API
+failures must not block intake, bot execution, evidence upload, or ServiceNow
+writeback.
+
 ## 3. Component Interaction
 
 ```text
+Slack / approved requester
+        |
+        v
+Slack request confirmation
+        |
+        v
 ServiceNow / approved source
         |
         v
@@ -245,12 +282,15 @@ Agent polls and claims by capability
         |
         v
 Runtime recipe executes near target app
+  - Windows desktop sidecar
+  - Mainframe TN3270 session
         |
         v
 Screenshots + events + result uploaded to backend
         |
-        v
-Frontend displays status and evidence
+        +--> Frontend displays status and evidence
+        |
+        +--> Slack outbox updates Ticket Thread
 ```
 
 ## 4. Core Backend Modules
@@ -265,6 +305,8 @@ Frontend displays status and evidence
   metadata.
 - `servicenow`: polling adapter that converts approved tickets/attachments into
   jobs and writes status back.
+- `slack`: structured `/aap` intake, confirmation previews, ServiceNow handoff,
+  live-feed thread mapping, and durable Slack outbox delivery.
 
 ## 5. Job Lifecycle
 
@@ -288,11 +330,70 @@ Claiming rules:
 
 - Agent can claim only jobs whose application requires one of the agent's
   capabilities.
+- The MVP claim path returns at most one job per claim request.
+- A bot with an active non-expired `claimed` or `running` lease cannot claim
+  another job. Back-to-back execution is multiple claim/process cycles in one
+  bot process, not one multi-job claim.
 - Agent claim creates a lease.
 - Expired leases can be reclaimed.
 - Completion/failure must come from the agent that owns the current lease.
 
-## 6. Testing Direction
+ServiceNow writeback rules:
+
+- Writeback can be run broadly for the worker path.
+- Tests and demos should use targeted writeback by `job_id`, `ticket_id`, or
+  `number` so one test does not close or update older queued tickets.
+- Successful and idempotent terminal states close the incident; failed or
+  escalated states write notes and escalate.
+
+## 6. Mainframe Runtime Notes
+
+The mainframe runtime uses:
+
+- `mainframe_racf_demo` app key.
+- `mainframe_3270` runtime type and capability.
+- `mf_racf_grant_user` and `mf_racf_revoke_user` recipe keys.
+- `py3270` backed by `s3270` as the default local terminal driver.
+- Dockerized TK4/TK5 Hercules as the local target.
+
+Important target details:
+
+- `127.0.0.1:3270` is the TN3270 endpoint, not a browser page.
+- `127.0.0.1:8038` is the Hercules web console.
+- Stock TK4 uses RAKF tables, not RACF commands. The default recipe edits
+  `SYS1.SECURE.CNTL(USERS)` with TSO `EDIT` and activates with `/S RAKFUSER`.
+- The correct TK4 interactive path is `CLEAR`, `HERC01`, `CUL8TR`, step through
+  welcome screens, then `PF3` from the TSO Applications menu to reach `READY`.
+- TSO held-output prompts ending in `***` must be cleared before typing the next
+  command.
+- RAKF identifiers are 8 characters wide; demo values are `ZZZ1008`,
+  `ZZZ1009`, and `PAYROLL`.
+- RAKF masks passwords after activation, so verification uses the stable
+  user/group key rather than full row text.
+- Demo bootstrap resets only the disposable `ZZZ1008`/`ZZZ1009` rows and seeds
+  `ZZZ1008/PAYROLL` for repeatable revoke tests.
+
+## 7. Slack Control Surface
+
+The Slack MVP includes:
+
+- `/aap help`, `/aap options`, `/aap request`, `/aap tickets`, and
+  `/aap status <ticket-number>`.
+- Structured request intake through Slack modals and deterministic `key=value`
+  mention shortcuts.
+- A preview that says which application, user, entitlement, recipe, and
+  expected automation path will run.
+- Explicit confirmation before creating a ServiceNow ticket.
+- Correlation fields such as `source=slack`, `slack_request_id`,
+  `slack_channel_id`, and `slack_user_id` copied through the ServiceNow ticket,
+  parsed payload, and created job source reference.
+- One Slack Ticket Thread per tracked ServiceNow ticket.
+- Durable, retryable Slack outbox delivery for parent thread messages, thread
+  replies, and parent message updates.
+- A dashboard Slack tab for configuration state, outbox health, access requests,
+  and ticket-thread mappings.
+
+## 8. Testing Direction
 
 Testing should avoid excessive mocking.
 
@@ -307,8 +408,25 @@ Preferred future external HTTP test approach:
 
 - Use recorded/stubbed ServiceNow HTTP interactions for adapter tests.
 - Keep the core job/agent/evidence tests independent of ServiceNow.
+- Exercise the mainframe path with real TK4/TK5 in Docker for end-to-end tests,
+  because 3270 screen state, TSO held output, and RAKF activation are hard to
+  mock accurately.
 
-## 7. Scale Path
+## 9. Validation Results
+
+Validated E2E results on 2026-06-18:
+
+- `INC0010018`: ServiceNow mainframe revoke ticket to TK4/RAKF execution to
+  targeted writeback and ServiceNow resolution.
+- `INC0010021`: back-to-back revoke job succeeded in one bounded bot process.
+- `INC0010022`: back-to-back grant job succeeded in the same bounded bot
+  process.
+
+For the final back-to-back run, both local ticket rows reached `closed` /
+`complete`, both jobs reached `succeeded`, and ServiceNow state became `6` with
+close notes describing the mainframe result.
+
+## 10. Scale Path
 
 The MVP architecture should scale by adding capabilities, not by rewriting the
 core:
@@ -317,8 +435,9 @@ core:
 - Add more runtime capabilities.
 - Add more app recipes.
 - Move artifact storage from filesystem to object storage.
+- Run the Slack Socket Mode and outbox workers under supervised production
+  process management.
 - Add WebSocket/live streaming for job observation.
 - Add broker-backed dispatch only when Postgres queue throughput is no longer
   enough.
 - Add mTLS and stronger enterprise identity for agents.
-

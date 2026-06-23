@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 from uuid import uuid4
 from xml.sax.saxutils import escape
@@ -48,6 +49,17 @@ def test_payroll_ticket_parser_extracts_structured_fields():
     }
 
 
+def test_ticket_parser_keeps_empty_line_fields_empty():
+    payload = servicenow.parse_payroll_ticket(
+        "IAM POC | app=payroll_management | employee=E1007 | action=grant | role=Payroll Viewer",
+        "\n".join(["email=", "action=grant", "target_bot=payroll-bot-01"]),
+    )
+
+    assert payload["email"] == ""
+    assert payload["action"] == "grant"
+    assert payload["target_bot"] == "payroll-bot-01"
+
+
 def test_payroll_admin_parser_selects_elevated_recipe():
     payload = servicenow.parse_payroll_ticket(
         "IAM POC | app=payroll_management | employee=E1019 | action=grant | role=Payroll Admin"
@@ -70,6 +82,38 @@ def test_payroll_request_xlsx_parser_extracts_rows():
     assert rows[0][0] == 2
     assert payload["employee_id"] == "E1019"
     assert payload["recipe_key"] == "elevated_grant_payroll_admin_confirm"
+
+
+def test_mainframe_ticket_parser_extracts_structured_fields():
+    payload = servicenow.parse_automation_ticket(
+        "IAM POC | app=mainframe_racf_demo | mainframe_user=ZZZ1009 | action=grant | group=PAYROLL | target_bot=mainframe-bot-01"
+    )
+
+    assert payload == {
+        "app_key": "mainframe_racf_demo",
+        "employee_id": "ZZZ1009",
+        "email": "",
+        "action": "grant",
+        "role": "PAYROLL",
+        "recipe_key": "mf_racf_grant_user",
+        "target_bot": "mainframe-bot-01",
+    }
+
+
+def test_mainframe_request_xlsx_parser_extracts_rows():
+    content = build_xlsx(
+        [
+            ["app", "mainframe_user", "action", "group", "target_bot"],
+            ["mainframe_racf_demo", "ZZZ1008", "remove", "PAYROLL", "mainframe-bot-01"],
+        ]
+    )
+
+    rows = servicenow.parse_request_attachment("mainframe-request.xlsx", content)
+    payload = servicenow.normalize_mainframe_request(rows[0][1])
+
+    assert rows[0][0] == 2
+    assert payload["employee_id"] == "ZZZ1008"
+    assert payload["recipe_key"] == "mf_racf_revoke_user"
 
 
 def test_runtime_config_reads_environment_after_settings_are_constructed(monkeypatch):
@@ -262,6 +306,14 @@ def test_successful_job_writeback_closes_ticket():
     anyio.run(_successful_job_writeback_closes_ticket)
 
 
+def test_writeback_can_target_single_job():
+    anyio.run(_writeback_can_target_single_job)
+
+
+def test_failed_writeback_can_be_retried_when_requested():
+    anyio.run(_failed_writeback_can_be_retried_when_requested)
+
+
 async def _successful_job_writeback_closes_ticket():
     schema = f"aap_test_{uuid4().hex}"
     engine = create_async_engine(TEST_DATABASE_URL)
@@ -318,7 +370,156 @@ async def _successful_job_writeback_closes_ticket():
 
         assert writebacks == 1
         assert route.calls[0].request.content
+        payload = json.loads(route.calls[0].request.content)
+        assert payload["close_code"] == "Resolved by request"
         assert events[-1].event_type == "closed"
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
+
+
+async def _writeback_can_target_single_job():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://unused:unused@localhost/unused",
+        servicenow_instance_url="https://dev.example.service-now.com",
+        servicenow_username="admin",
+        servicenow_password="secret",
+        servicenow_table="incident",
+    )
+
+    try:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            app = await ensure_payroll_demo_application(session)
+            jobs: list[AutomationJob] = []
+            tickets: list[ServiceNowTicket] = []
+            for index, sys_id in enumerate(["target123", "other456"], start=1):
+                job = AutomationJob(
+                    application_id=app.id,
+                    action="grant",
+                    user_ref={"employee_id": f"E100{index}"},
+                    entitlement_ref={"role": "Payroll Viewer"},
+                    recipe_key="standard_grant_role",
+                    source_type="servicenow",
+                    source_ref={"sys_id": sys_id},
+                    status="succeeded",
+                    result_summary={"message": "grant verified"},
+                    completed_at=utcnow(),
+                )
+                session.add(job)
+                await session.flush()
+                jobs.append(job)
+                ticket = ServiceNowTicket(
+                    number=f"INC00100{index}",
+                    sys_id=sys_id,
+                    table_name="incident",
+                    short_description="IAM POC | app=payroll_management | action=grant | role=Payroll Viewer",
+                    status="writeback_pending",
+                    writeback_status="waiting_for_job",
+                    created_job_ids=[job.id],
+                )
+                tickets.append(ticket)
+                session.add(ticket)
+            await session.commit()
+
+            with respx.mock(assert_all_called=True) as router:
+                route = router.patch("https://dev.example.service-now.com/api/now/table/incident/target123").respond(
+                    json={"result": {"number": "INC001001"}}
+                )
+                writebacks = await servicenow.process_completed_ticket_writebacks(
+                    session,
+                    settings=settings,
+                    job_id=jobs[0].id,
+                )
+                refreshed_target = await session.get(ServiceNowTicket, tickets[0].id)
+                refreshed_other = await session.get(ServiceNowTicket, tickets[1].id)
+
+        assert writebacks == 1
+        assert route.called
+        assert refreshed_target is not None
+        assert refreshed_target.writeback_status == "complete"
+        assert refreshed_other is not None
+        assert refreshed_other.writeback_status == "waiting_for_job"
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
+
+
+async def _failed_writeback_can_be_retried_when_requested():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://unused:unused@localhost/unused",
+        servicenow_instance_url="https://dev.example.service-now.com",
+        servicenow_username="admin",
+        servicenow_password="secret",
+        servicenow_table="incident",
+    )
+
+    try:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            app = await ensure_payroll_demo_application(session)
+            job = AutomationJob(
+                application_id=app.id,
+                action="grant",
+                user_ref={"employee_id": "E1007"},
+                entitlement_ref={"role": "Payroll Viewer"},
+                recipe_key="standard_grant_role",
+                source_type="servicenow",
+                source_ref={"sys_id": "retry123"},
+                status="succeeded",
+                result_summary={"message": "grant verified"},
+                completed_at=utcnow(),
+            )
+            session.add(job)
+            await session.flush()
+            ticket = ServiceNowTicket(
+                number="INC0010099",
+                sys_id="retry123",
+                table_name="incident",
+                short_description="IAM POC | app=payroll_management | employee=E1007 | action=grant | role=Payroll Viewer",
+                status="writeback_failed",
+                writeback_status="failed",
+                last_error="ServiceNow writeback returned HTTP 403 Forbidden.",
+                created_job_ids=[job.id],
+            )
+            session.add(ticket)
+            await session.commit()
+
+            with respx.mock(assert_all_called=True) as router:
+                route = router.patch("https://dev.example.service-now.com/api/now/table/incident/retry123").respond(
+                    json={"result": {"number": "INC0010099"}}
+                )
+                writebacks = await servicenow.process_completed_ticket_writebacks(
+                    session,
+                    settings=settings,
+                    include_failed=True,
+                )
+                refreshed = await session.get(ServiceNowTicket, ticket.id)
+
+        assert writebacks == 1
+        assert route.called
+        assert refreshed is not None
+        assert refreshed.status == "closed"
+        assert refreshed.writeback_status == "complete"
+        assert refreshed.last_error == ""
     finally:
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

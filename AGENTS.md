@@ -5,8 +5,9 @@ This is the active implementation repo for Access Automation Platform.
 ## What You Are Working On
 
 Access Automation Platform executes approved access requests in non-connected
-applications and records verifiable evidence. The current POC is centered on a
-Windows Payroll Management App demo operated by `payroll-bot-01`.
+applications and records verifiable evidence. The current POC has two working
+runtimes: a Windows Payroll Management App demo operated by `payroll-bot-01`
+and a Linux mainframe TN3270 demo operated by `mainframe-bot-01`.
 
 Do not reposition this as an approval engine or SailPoint replacement. It is an
 execution and evidence layer.
@@ -14,13 +15,13 @@ execution and evidence layer.
 ## Current End-To-End Flow
 
 ```text
-ServiceNow incident + payroll-request.xlsx
+ServiceNow incident + payroll-request.xlsx or mainframe-request.xlsx
   -> backend ServiceNow intake
   -> ServiceNowTicket events
   -> AutomationJob
-  -> payroll-bot-01 claims job
-  -> Windows desktop sidecar drives Payroll Management App
-  -> evidence screenshots uploaded
+  -> matching bot claims one job at a time
+  -> Windows sidecar or mainframe TN3270 driver operates target app
+  -> evidence screenshots, terminal SVGs, and transcripts uploaded
   -> AutomationResult
   -> ServiceNow writeback
   -> dashboard trace
@@ -91,6 +92,13 @@ Windows runtime:
 - `agents/windows/AccessAutomation.Agent/Program.cs`: polling bot.
 - `scripts/windows/run-desktop-mvp.ps1`: Windows demo runner.
 
+Mainframe runtime:
+
+- `agents/mainframe/agent.py`: Python TN3270 polling bot.
+- `samples/mainframe/mainframe-users.seed.csv`: mainframe ticket seed data.
+- `samples/mainframe/docker-compose.tk4.yml`: local Hercules TK4/TK5 target.
+- `scripts/mainframe/run-mainframe-mvp.sh`: Linux demo runner.
+
 CLI:
 
 - `scripts/servicenow_cli.py`: ServiceNow PDI helper, payroll ticket creation,
@@ -101,6 +109,8 @@ Docs:
 - `docs/ARCHITECTURE.md` and `.html`: stakeholder architecture.
 - `docs/SETUP.md` and `.html`: setup guide.
 - `docs/IMPLEMENTATION_DECISIONS.md` and `.html`: engineering decisions.
+- `docs/SLACK_INTEGRATION_PLAN.md` and `.html`: Slack live feed, `/aap`
+  commands, structured intake, and ServiceNow handoff.
 
 ## Conventions
 
@@ -152,6 +162,59 @@ Docs:
   - `payroll-users.seed.csv` is reset source;
   - `payroll-users.csv` is mutable runtime state.
 
+## Mainframe Demo Rules
+
+- Mainframe work uses the existing ServiceNow intake/writeback queues and
+  shared `bot_job_queue`; do not add a separate physical queue unless the user
+  explicitly asks.
+- Runtime type and capability are `mainframe_3270`.
+- Demo app key is `mainframe_racf_demo`.
+- Demo bot is `mainframe-bot-01`.
+- First recipe keys are `mf_racf_grant_user` and `mf_racf_revoke_user`.
+- Terminal evidence should be uploaded for every step as ordered SVG artifacts,
+  plus a `text/plain` transcript artifact.
+- Default local terminal driver is `py3270` backed by `s3270`; `tnz` is allowed
+  as an alternate driver but did not work reliably against the stock TK4
+  Hercules console during the local spike.
+- Treat TK4/TK5 as a local TN3270 demo target, not as licensed production z/OS
+  or real client RACF.
+- Stock TK4 uses RAKF tables, not RACF TSO commands. The default mainframe
+  recipe edits `SYS1.SECURE.CNTL(USERS)` with TSO `EDIT` as HERC01 and activates
+  with `/S RAKFUSER` through the Hercules console.
+- TK4/RACF ids are limited to 8 characters. Use the demo group `PAYROLL`, not
+  longer sample names such as `PAYROLLGRP`.
+- The demo runner sets `AAP_MAINFRAME_BOOTSTRAP_DEMO=1` by default and resets
+  only the disposable `ZZZ1008`/`ZZZ1009` TK4 rows before processing a job.
+- `127.0.0.1:3270` is TN3270, not HTTP. Use `py3270`/`s3270` or another 3270
+  terminal client; the browser UI is the Hercules console on `127.0.0.1:8038`.
+- At the TK4 TSO Applications menu, press `PF3` to reach `READY`; pressing
+  Enter selects RFE and can put automation in the wrong application.
+- TSO can pause at `***`; clear held output before typing the next command.
+- RAKF masks password fields after activation, so verify rows by stable
+  user/group key, not full row text.
+- Use `/S RAKFUSER` through the Hercules console; plain `S RAKFUSER` is a
+  Hercules command and fails.
+- Use targeted writeback when testing mainframe tickets:
+  `/servicenow/writeback/run?job_id=<job-id>`.
+
+## Slack MVP Rules
+
+- Slack is a control-plane integration, not an automation agent.
+- ServiceNow remains the system of record; Slack confirmation creates a
+  ServiceNow ticket and does not create jobs directly.
+- Slack request creation uses structured `/aap request` intake or deterministic
+  `key=value` mention shortcuts. Do not add natural-language parsing or LLM use
+  in MVP.
+- Slack live feed uses one parent Ticket Thread per platform-tracked ticket and
+  thread replies for milestones.
+- Slack delivery uses `slack_outbox_items`; Slack failures must not block
+  intake, job execution, evidence upload, or ServiceNow writeback.
+- Slack secrets stay in env vars. Do not print or commit `AAP_SLACK_*` tokens.
+- Local Slack inbound testing uses Socket Mode worker:
+  `python -m app.workers.slack_socket_worker`.
+- Outbound delivery uses:
+  `python -m app.workers.slack_outbox_worker`.
+
 ## Known Good Demo Scenarios
 
 | Scenario | Employee | Action | Role |
@@ -165,13 +228,14 @@ CLI:
 
 ```bash
 scripts/servicenow_cli.py create-payroll-ticket --scenario standard-grant
+scripts/servicenow_cli.py create-mainframe-ticket --scenario revoke-group
+scripts/servicenow_cli.py create-mainframe-ticket --scenario grant-group
 ```
 
 ## Current Gaps
 
 - No full production recipe catalog yet.
-- No Slack integration yet.
+- Slack MVP still needs live workspace credential testing.
 - No Vault or WORM storage integration yet.
 - No production packaging for Windows bot yet.
 - Real client app onboarding is not validated by this POC.
-

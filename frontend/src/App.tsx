@@ -3,9 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Bot,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Database,
+  ExternalLink,
+  FileText,
+  MessageSquare,
   RefreshCw,
   ServerCog,
   TicketCheck
@@ -23,14 +27,22 @@ import {
   getServiceNowConnection,
   getServiceNowTicketEvents,
   getServiceNowWorkerStatus,
+  getSlackStatus,
   Job,
   JobEvent,
   listAgents,
   listApplications,
   listJobs,
   listServiceNowTickets,
+  listSlackAccessRequests,
+  listSlackOutbox,
+  listSlackTicketThreads,
   runServiceNowWriteback,
   ServiceNowTicket,
+  SlackAccessRequest,
+  SlackOutboxItem,
+  SlackStatus,
+  SlackTicketThread,
   syncServiceNowTickets,
   testServiceNowConnection
 } from "@/api";
@@ -80,6 +92,10 @@ export function App() {
   const snowConnection = useQuery({ queryKey: ["servicenow-connection"], queryFn: getServiceNowConnection });
   const snowTickets = useQuery({ queryKey: ["servicenow-tickets"], queryFn: listServiceNowTickets, refetchInterval: 7000 });
   const workerStatus = useQuery({ queryKey: ["servicenow-worker-status"], queryFn: getServiceNowWorkerStatus, refetchInterval: 5000 });
+  const slackStatus = useQuery({ queryKey: ["slack-status"], queryFn: getSlackStatus, refetchInterval: 7000 });
+  const slackAccessRequests = useQuery({ queryKey: ["slack-access-requests"], queryFn: listSlackAccessRequests, refetchInterval: 7000 });
+  const slackOutbox = useQuery({ queryKey: ["slack-outbox"], queryFn: listSlackOutbox, refetchInterval: 7000 });
+  const slackTicketThreads = useQuery({ queryKey: ["slack-ticket-threads"], queryFn: listSlackTicketThreads, refetchInterval: 7000 });
 
   const [applicationDialogId, setApplicationDialogId] = useState<string | null>(null);
   const [jobDialogId, setJobDialogId] = useState<string | null>(null);
@@ -108,14 +124,22 @@ export function App() {
     jobs.isFetching ||
     snowConnection.isFetching ||
     snowTickets.isFetching ||
-    workerStatus.isFetching;
+    workerStatus.isFetching ||
+    slackStatus.isFetching ||
+    slackAccessRequests.isFetching ||
+    slackOutbox.isFetching ||
+    slackTicketThreads.isFetching;
   const queryErrors = [
     { label: "Applications", error: applications.error },
     { label: "Bots", error: agents.error },
     { label: "Jobs", error: jobs.error },
     { label: "ServiceNow connection", error: snowConnection.error },
     { label: "ServiceNow tickets", error: snowTickets.error },
-    { label: "Worker status", error: workerStatus.error }
+    { label: "Worker status", error: workerStatus.error },
+    { label: "Slack status", error: slackStatus.error },
+    { label: "Slack access requests", error: slackAccessRequests.error },
+    { label: "Slack outbox", error: slackOutbox.error },
+    { label: "Slack ticket threads", error: slackTicketThreads.error }
   ].filter((item) => item.error);
 
   function refreshAll() {
@@ -152,7 +176,7 @@ export function App() {
           <Metric icon={<Bot />} label="Bots" value={agents.data?.length ?? 0} />
           <Metric icon={<TicketCheck />} label="ServiceNow" value={snowTickets.data?.length ?? 0} />
           <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [])} />
-          <Metric icon={<CheckCircle2 />} label="Completed" value={(jobs.data ?? []).filter((job) => Boolean(job.completed_at)).length} />
+          <Metric icon={<MessageSquare />} label="Slack Outbox" value={sumCounts(slackStatus.data?.outbox_counts ?? {})} />
         </section>
 
         <Tabs defaultValue="servicenow">
@@ -161,6 +185,7 @@ export function App() {
             <TabsTrigger value="applications">Applications</TabsTrigger>
             <TabsTrigger value="jobs">Jobs</TabsTrigger>
             <TabsTrigger value="bots">Bots</TabsTrigger>
+            <TabsTrigger value="slack">Slack</TabsTrigger>
           </TabsList>
 
           <TabsContent value="servicenow" className="grid gap-4">
@@ -241,6 +266,16 @@ export function App() {
               loading={agents.isLoading}
             />
           </TabsContent>
+
+          <TabsContent value="slack">
+            <SlackView
+              status={slackStatus.data ?? null}
+              accessRequests={slackAccessRequests.data ?? []}
+              outbox={slackOutbox.data ?? []}
+              ticketThreads={slackTicketThreads.data ?? []}
+              loading={slackStatus.isLoading || slackAccessRequests.isLoading || slackOutbox.isLoading || slackTicketThreads.isLoading}
+            />
+          </TabsContent>
         </Tabs>
       </main>
 
@@ -261,6 +296,165 @@ export function App() {
       />
       <Toaster theme="light" position="top-center" richColors closeButton />
     </>
+  );
+}
+
+function SlackView({
+  status,
+  accessRequests,
+  outbox,
+  ticketThreads,
+  loading
+}: {
+  status: SlackStatus | null;
+  accessRequests: SlackAccessRequest[];
+  outbox: SlackOutboxItem[];
+  ticketThreads: SlackTicketThread[];
+  loading: boolean;
+}) {
+  if (loading) return <Skeleton className="h-64 w-full" />;
+  const failedOutbox = outbox.filter((item) => item.status === "failed");
+
+  return (
+    <div className="grid gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Slack Surface</CardTitle>
+          <CardDescription>Live feed, request intake state, and delivery health.</CardDescription>
+          <CardAction><StatusBadge status={status?.configured ? "configured" : "missing_config"} /></CardAction>
+        </CardHeader>
+        <CardContent className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr]">
+          <div className="grid gap-3 md:grid-cols-3">
+            <Info label="Enabled" value={status?.enabled ? "true" : "false"} />
+            <Info label="Channel" value={status?.live_feed_channel_id || "Not configured"} />
+            <Info label="Configured" value={status?.configured ? "true" : "false"} />
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <QueueCounts title="slack_outbox" counts={status?.outbox_counts ?? {}} />
+            <QueueCounts title="slack_access_requests" counts={status?.access_request_counts ?? {}} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Slack Access Requests</CardTitle>
+            <CardDescription>Pre-ticket drafts, confirmations, and ServiceNow handoff.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SlackAccessRequestTable requests={accessRequests} />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Ticket Threads</CardTitle>
+            <CardDescription>One Slack parent message/thread per platform-tracked ticket.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SlackTicketThreadTable threads={ticketThreads} />
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Slack Outbox</CardTitle>
+          <CardDescription>Durable Slack delivery queue. Failed items do not block automation.</CardDescription>
+          <CardAction><Badge variant={failedOutbox.length ? "destructive" : "secondary"}>{failedOutbox.length} failed</Badge></CardAction>
+        </CardHeader>
+        <CardContent>
+          <SlackOutboxTable items={outbox} />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function SlackAccessRequestTable({ requests }: { requests: SlackAccessRequest[] }) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Status</TableHead>
+          <TableHead>Requester</TableHead>
+          <TableHead>ServiceNow</TableHead>
+          <TableHead>Request</TableHead>
+          <TableHead>Updated</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {requests.length ? requests.map((request) => (
+          <TableRow key={request.id}>
+            <TableCell><StatusBadge status={request.status} /></TableCell>
+            <TableCell>
+              <span className="font-medium">{request.user_name || request.user_id || "-"}</span>
+              <div className="text-xs text-muted-foreground">{request.channel_name || request.channel_id || "-"}</div>
+            </TableCell>
+            <TableCell>{request.servicenow_number || request.servicenow_sys_id || "-"}</TableCell>
+            <TableCell>{slackRequestSummary(request)}</TableCell>
+            <TableCell>{formatDate(request.updated_at)}</TableCell>
+          </TableRow>
+        )) : <EmptyTableRow colSpan={5} message="No Slack access requests." />}
+      </TableBody>
+    </Table>
+  );
+}
+
+function SlackTicketThreadTable({ threads }: { threads: SlackTicketThread[] }) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Ticket</TableHead>
+          <TableHead>Origin</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Channel</TableHead>
+          <TableHead>Thread</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {threads.length ? threads.map((thread) => (
+          <TableRow key={thread.id}>
+            <TableCell className="font-medium">{thread.ticket_number || thread.servicenow_sys_id || "-"}</TableCell>
+            <TableCell>{thread.origin || "-"}</TableCell>
+            <TableCell><StatusBadge status={thread.latest_status || "unknown"} /></TableCell>
+            <TableCell>{thread.channel_id || "-"}</TableCell>
+            <TableCell>{thread.thread_ts || thread.parent_message_ts || "pending"}</TableCell>
+          </TableRow>
+        )) : <EmptyTableRow colSpan={5} message="No Slack ticket threads." />}
+      </TableBody>
+    </Table>
+  );
+}
+
+function SlackOutboxTable({ items }: { items: SlackOutboxItem[] }) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Status</TableHead>
+          <TableHead>Operation</TableHead>
+          <TableHead>Ticket</TableHead>
+          <TableHead>Attempts</TableHead>
+          <TableHead>Error</TableHead>
+          <TableHead>Created</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {items.length ? items.map((item) => (
+          <TableRow key={item.id}>
+            <TableCell><StatusBadge status={item.status} /></TableCell>
+            <TableCell>{item.operation}</TableCell>
+            <TableCell>{item.ticket_number || "-"}</TableCell>
+            <TableCell>{item.attempts}</TableCell>
+            <TableCell className="max-w-[260px] truncate">{item.last_error || "-"}</TableCell>
+            <TableCell>{formatDate(item.created_at)}</TableCell>
+          </TableRow>
+        )) : <EmptyTableRow colSpan={6} message="No Slack outbox items." />}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -784,51 +978,82 @@ function RecipeList({ recipes }: { recipes: Array<Record<string, unknown>> }) {
 }
 
 function EvidenceTable({ artifacts, loading }: { artifacts: EvidenceArtifact[]; loading: boolean }) {
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   if (loading) return <Skeleton className="h-24 w-full" />;
   if (!artifacts.length) return <p className="text-sm text-muted-foreground">No evidence uploaded.</p>;
-  const imageArtifacts = artifacts.filter((artifact) => artifact.content_type.startsWith("image/"));
+  const selectedIndex = Math.max(0, artifacts.findIndex((artifact) => artifact.id === selectedArtifactId));
+  const selectedArtifact = artifacts[selectedIndex] ?? artifacts[0];
+  const selectedUrl = getJobEvidenceContentUrl(selectedArtifact.job_id, selectedArtifact.id);
+  const previousIndex = selectedIndex <= 0 ? artifacts.length - 1 : selectedIndex - 1;
+  const nextIndex = selectedIndex >= artifacts.length - 1 ? 0 : selectedIndex + 1;
 
   return (
     <div className="grid gap-3">
       <h3 className="text-sm font-medium">Evidence</h3>
-      {imageArtifacts.length ? (
-        <div className="grid gap-3 md:grid-cols-2">
-          {imageArtifacts.map((artifact) => {
-            const imageUrl = getJobEvidenceContentUrl(artifact.job_id, artifact.id);
-            return (
-              <a
-                key={artifact.id}
-                href={imageUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="group overflow-hidden rounded-lg border bg-card shadow-sm transition hover:border-primary"
-              >
-                <div className="flex items-center justify-between gap-3 border-b bg-muted px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{artifact.file_name}</p>
-                    <p className="text-xs text-muted-foreground">{artifact.label || "screenshot"} / {formatBytes(artifact.size_bytes)}</p>
-                  </div>
-                  <Badge variant="outline">open</Badge>
-                </div>
-                <div className="bg-background p-2">
-                  <img
-                    src={imageUrl}
-                    alt={`Evidence screenshot ${artifact.file_name}`}
-                    className="aspect-video w-full rounded-md border object-contain"
-                    loading="lazy"
-                  />
-                </div>
-              </a>
-            );
-          })}
+      <div className="overflow-hidden rounded-lg border bg-card shadow-sm">
+        <div className="flex flex-col gap-3 border-b bg-muted px-3 py-2 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">{selectedArtifact.label || selectedArtifact.file_name}</p>
+            <p className="text-xs text-muted-foreground">
+              {selectedIndex + 1} of {artifacts.length} / {selectedArtifact.file_name} / {formatBytes(selectedArtifact.size_bytes)}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              title="Previous evidence"
+              onClick={() => setSelectedArtifactId(artifacts[previousIndex].id)}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              title="Next evidence"
+              onClick={() => setSelectedArtifactId(artifacts[nextIndex].id)}
+            >
+              <ChevronRight />
+            </Button>
+            <a
+              href={selectedUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-[0.8rem] font-medium shadow-sm transition hover:border-primary hover:bg-accent"
+            >
+              <ExternalLink data-icon="inline-start" className="size-3.5" />
+              Open
+            </a>
+          </div>
         </div>
-      ) : null}
+        <ArtifactPreview artifact={selectedArtifact} url={selectedUrl} />
+        <div className="flex gap-2 overflow-x-auto border-t bg-muted/30 p-2">
+          {artifacts.map((artifact, index) => (
+            <button
+              key={artifact.id}
+              type="button"
+              className="flex min-w-40 items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-left text-xs transition hover:border-primary data-[selected=true]:border-primary data-[selected=true]:bg-primary/10"
+              data-selected={artifact.id === selectedArtifact.id}
+              onClick={() => setSelectedArtifactId(artifact.id)}
+            >
+              {artifact.content_type.startsWith("image/") ? <span className="size-2 rounded-full bg-emerald-600" /> : <FileText className="size-4 text-muted-foreground" />}
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{artifact.label || `Artifact ${index + 1}`}</span>
+                <span className="block truncate text-muted-foreground">{artifact.file_name}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>File</TableHead>
             <TableHead>Label</TableHead>
             <TableHead>Size</TableHead>
+            <TableHead>Type</TableHead>
             <TableHead>SHA-256</TableHead>
           </TableRow>
         </TableHeader>
@@ -838,12 +1063,60 @@ function EvidenceTable({ artifacts, loading }: { artifacts: EvidenceArtifact[]; 
               <TableCell className="font-medium">{artifact.file_name}</TableCell>
               <TableCell>{artifact.label || "screenshot"}</TableCell>
               <TableCell>{formatBytes(artifact.size_bytes)}</TableCell>
+              <TableCell>{artifact.content_type}</TableCell>
               <TableCell className="max-w-[220px] truncate">{artifact.sha256}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+function ArtifactPreview({ artifact, url }: { artifact: EvidenceArtifact; url: string }) {
+  if (artifact.content_type.startsWith("image/")) {
+    return (
+      <div className="bg-background p-3">
+        <img
+          src={url}
+          alt={`Evidence ${artifact.label || artifact.file_name}`}
+          className="max-h-[58vh] w-full rounded-md border bg-black object-contain"
+          loading="lazy"
+        />
+      </div>
+    );
+  }
+
+  if (artifact.content_type.startsWith("text/")) {
+    return <TextArtifactPreview artifact={artifact} url={url} />;
+  }
+
+  return (
+    <div className="flex min-h-52 flex-col items-center justify-center gap-2 bg-background p-6 text-center">
+      <FileText className="size-8 text-muted-foreground" />
+      <p className="text-sm font-medium">Preview unavailable</p>
+      <p className="text-xs text-muted-foreground">{artifact.content_type}</p>
+    </div>
+  );
+}
+
+function TextArtifactPreview({ artifact, url }: { artifact: EvidenceArtifact; url: string }) {
+  const text = useQuery({
+    queryKey: ["evidence-text", artifact.id],
+    queryFn: async () => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(response.statusText);
+      return response.text();
+    }
+  });
+
+  if (text.isLoading) return <Skeleton className="h-64 w-full" />;
+  if (text.error) return <p className="bg-background p-4 text-sm text-destructive">{errorMessage(text.error)}</p>;
+
+  return (
+    <pre className="max-h-[58vh] overflow-auto bg-[#101812] p-4 font-mono text-xs leading-5 text-[#d7ffd7]">
+      {text.data}
+    </pre>
   );
 }
 
@@ -1044,6 +1317,10 @@ function queuedCount(jobs: Job[]) {
   return jobs.filter((job) => isQueueStatus(job.status)).length;
 }
 
+function sumCounts(counts: Record<string, number>) {
+  return Object.values(counts).reduce((sum, value) => sum + value, 0);
+}
+
 function isQueueStatus(status: string) {
   return status === "queued" || status === "retry_scheduled";
 }
@@ -1060,6 +1337,15 @@ function botCanRun(bot: Agent, job: Job, app: Application | undefined) {
 
 function ticketLabel(job: Job) {
   return String(job.source_ref.number ?? job.source_ref.sys_id ?? job.source_type ?? "manual");
+}
+
+function slackRequestSummary(request: SlackAccessRequest) {
+  const payload = request.normalized_payload ?? {};
+  const app = String(payload.app_key ?? "app");
+  const action = String(payload.action ?? "action");
+  const user = String(payload.employee_id ?? "user");
+  const role = String(payload.role ?? "account");
+  return `${app} ${action} ${role || "account"} for ${user}`;
 }
 
 function botLabel(job: Job, lookup: Lookup, app?: Application) {

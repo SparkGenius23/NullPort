@@ -138,6 +138,68 @@ export type ServiceNowWorkerStatus = {
   bot_job_queue: Record<string, number>;
 };
 
+export type SlackStatus = {
+  enabled: boolean;
+  configured: boolean;
+  live_feed_channel_id: string;
+  outbox_counts: Record<string, number>;
+  access_request_counts: Record<string, number>;
+};
+
+export type SlackAccessRequest = {
+  id: string;
+  status: string;
+  workspace_id: string;
+  channel_id: string;
+  channel_name: string;
+  user_id: string;
+  user_name: string;
+  message_ts: string;
+  thread_ts: string;
+  input_payload: Record<string, unknown>;
+  normalized_payload: Record<string, unknown>;
+  preview_payload: Record<string, unknown>;
+  confirmation_status: string;
+  servicenow_number: string;
+  servicenow_sys_id: string;
+  created_job_ids: string[];
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SlackOutboxItem = {
+  id: string;
+  status: string;
+  event_source_type: string;
+  event_source_id: string;
+  ticket_number: string;
+  channel_id: string;
+  parent_message_ts: string;
+  thread_ts: string;
+  operation: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SlackTicketThread = {
+  id: string;
+  ticket_number: string;
+  servicenow_sys_id: string;
+  origin: string;
+  channel_id: string;
+  parent_message_ts: string;
+  thread_ts: string;
+  latest_status: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type HealthStatus = {
   status: string;
 };
@@ -251,4 +313,20 @@ export function listServiceNowTickets() {
 
 export function getServiceNowTicketEvents(ticketId: string) {
   return request<ServiceNowTicketEvent[]>(`/servicenow/tickets/${ticketId}/events`);
+}
+
+export function getSlackStatus() {
+  return request<SlackStatus>("/slack/status");
+}
+
+export function listSlackAccessRequests() {
+  return request<SlackAccessRequest[]>("/slack/access-requests");
+}
+
+export function listSlackOutbox() {
+  return request<SlackOutboxItem[]>("/slack/outbox");
+}
+
+export function listSlackTicketThreads() {
+  return request<SlackTicketThread[]>("/slack/ticket-threads");
 }

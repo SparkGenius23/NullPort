@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     servicenow_assignment_query: str = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
     servicenow_limit: int = 25
     service_now_worker_poll_seconds: int = 10
+    slack_enabled: bool = False
+    slack_bot_token: str = ""
+    slack_app_token: str = ""
+    slack_signing_secret: str = ""
+    slack_live_feed_channel_id: str = ""
+    slack_allowed_requester_ids: str = ""
+    slack_outbox_poll_seconds: int = 5
+    slack_outbox_max_attempts: int = 5
 
 
 @lru_cache(maxsize=1)

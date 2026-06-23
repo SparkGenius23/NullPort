@@ -13,12 +13,12 @@ verifies the result, stores evidence, and writes status back to ServiceNow.
 The current POC demonstrates a full ticket-to-bot-to-evidence workflow:
 
 ```text
-ServiceNow incident with payroll-request.xlsx
+ServiceNow incident with payroll-request.xlsx or mainframe-request.xlsx
   -> ServiceNow intake worker
   -> parsed request and automation job
-  -> payroll-bot-01 claims the job
-  -> Windows Payroll Management App is operated through the desktop UI
-  -> before/after screenshots are uploaded
+  -> a capable bot claims one job at a time
+  -> Windows desktop UI or mainframe TN3270 target is operated
+  -> before/after screenshots, terminal screens, and transcripts are uploaded
   -> dashboard shows ticket/job/bot trace
   -> ServiceNow writeback worker resolves or escalates the incident
 ```
@@ -52,7 +52,9 @@ access-automation-platform/
 |   `-- tests/                       integration tests
 |-- frontend/                        React + TanStack Query + shadcn dashboard
 |-- agents/windows/                  C# Windows bot
+|-- agents/mainframe/                Python TN3270 bot
 |-- samples/windows-desktop/         Payroll Management App and desktop sidecar
+|-- samples/mainframe/               TK4/TK5 demo target files and seed data
 |-- scripts/                         ServiceNow CLI and Windows runner
 |-- contracts/                       agent/evidence JSON schemas
 |-- docs/                            architecture, setup, decisions
@@ -69,16 +71,17 @@ supported recipe, and optional target bot.
 ServiceNow
   -> backend intake worker
   -> PostgreSQL ticket/job queues
-  -> Windows bot polling over HTTP
-  -> local desktop sidecar
-  -> target desktop app
+  -> runtime bot polling over HTTP
+  -> Windows desktop sidecar or TN3270 session
+  -> target non-connected app
   -> evidence upload
   -> backend writeback worker
   -> ServiceNow work notes / close / escalation
 ```
 
-The current Windows demo uses a local sidecar so the bot can keep platform
-responsibilities separate from desktop UI automation details.
+The Windows demo uses a local sidecar so the bot can keep platform
+responsibilities separate from desktop UI automation details. The mainframe demo
+uses a Python bot that connects to a local TK4/TK5 Hercules TN3270 target.
 
 ## Quick Start
 
@@ -192,6 +195,80 @@ That script:
 Evidence is written under `Z:\evidence` and uploaded to the backend for each
 completed job.
 
+## Mainframe TN3270 Demo
+
+The mainframe runtime runs on Linux and does not require Windows. It uses a
+Dockerized TK4/TK5 Hercules target as the local TN3270 host and a Python bot
+under `agents/mainframe`. The default terminal driver is `py3270`, backed by
+`s3270`; the runner builds a small Dockerized agent image with `s3270` installed
+when the host does not provide it.
+
+Register a bot token, then run:
+
+```bash
+export AAP_BACKEND_URL=http://127.0.0.1:8000/api/v1
+scripts/mainframe/run-mainframe-mvp.sh --agent-token "<agent token>"
+```
+
+The bot claims jobs for:
+
+- `mainframe_racf_demo`
+- `mf_racf_grant_user`
+- `mf_racf_revoke_user`
+
+It uploads SVG terminal screen artifacts for each step plus a text transcript.
+The dashboard previews those artifacts inline with previous/next navigation.
+
+On the stock TK4 target, the default recipe edits the RAKF users table
+`SYS1.SECURE.CNTL(USERS)` through TSO `EDIT`, then activates user-table changes
+through the Hercules console with `/S RAKFUSER`. TK4/RACF-style ids are limited
+to 8 characters, so the demo group is `PAYROLL`.
+
+The demo runner bootstraps the disposable TK4 target by default. It resets only
+the sample `ZZZ1008`/`ZZZ1009` rows, seeds `ZZZ1008/PAYROLL` for the revoke
+scenario, and does not delete or modify ServiceNow incidents. Set
+`AAP_MAINFRAME_BOOTSTRAP_DEMO=0` to skip that target setup.
+
+The older RACF-style command templates (`LISTUSER`, `CONNECT`, `REMOVE`) remain
+available only by setting `AAP_MAINFRAME_RECIPE_MODE=commands`; on stock TK4
+those commands are treated as placeholders and escalate instead of reporting a
+false success.
+
+Back-to-back demo run:
+
+```bash
+AGENT_NAME=mainframe-bot-01
+AGENT_TOKEN="<agent token>"
+
+scripts/servicenow_cli.py create-mainframe-ticket \
+  --scenario revoke-group \
+  --target-bot "$AGENT_NAME" \
+  --attachment-format xlsx
+scripts/servicenow_cli.py create-mainframe-ticket \
+  --scenario grant-group \
+  --target-bot "$AGENT_NAME" \
+  --attachment-format xlsx
+
+curl -sS -X POST http://127.0.0.1:8000/api/v1/servicenow/intake/sync | python3 -m json.tool
+
+scripts/mainframe/run-mainframe-mvp.sh \
+  --agent-token "$AGENT_TOKEN" \
+  --agent-name "$AGENT_NAME" \
+  --backend-url http://127.0.0.1:8000/api/v1 \
+  --max-jobs 2
+```
+
+Then write back each newly completed job by ID:
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/servicenow/writeback/run?job_id=<job-id>" | python3 -m json.tool
+```
+
+This project intentionally keeps mainframe jobs in the same `bot_job_queue` as
+Windows jobs. Bot capability, supported app, supported recipe, optional
+`target_bot`, and the one-active-job claim rule determine what each bot can
+claim. There is no separate physical mainframe queue in the MVP.
+
 ## ServiceNow CLI
 
 Use the CLI to create valid demo incidents from the payroll seed CSV:
@@ -204,6 +281,14 @@ scripts/servicenow_cli.py create-payroll-ticket --scenario elevated-admin-grant
 scripts/servicenow_cli.py create-payroll-ticket --scenario disable-account
 ```
 
+Create mainframe/TN3270 demo incidents:
+
+```bash
+scripts/servicenow_cli.py suggest-mainframe-tickets
+scripts/servicenow_cli.py create-mainframe-ticket --scenario grant-group
+scripts/servicenow_cli.py create-mainframe-ticket --scenario revoke-group
+```
+
 By default, `create-payroll-ticket` uploads `payroll-request.xlsx`. The backend
 prefers supported attachments and falls back to structured ticket text only when
 no supported attachment is available.
@@ -212,9 +297,13 @@ Clean demo incidents from ServiceNow:
 
 ```bash
 scripts/servicenow_cli.py delete-poc-incidents --yes
+scripts/servicenow_cli.py delete-poc-incidents --scope mainframe --yes
+scripts/servicenow_cli.py delete-poc-incidents --scope all --yes
 ```
 
-The delete command is intentionally scoped to IAM POC payroll incidents.
+The delete command defaults to payroll incidents for backwards compatibility.
+Use `--scope mainframe` or `--scope all` when cleaning up mainframe demo
+incidents too.
 
 ## Dashboard
 
@@ -225,7 +314,7 @@ The dashboard shows:
 - Synced ServiceNow tickets and parsed request rows.
 - Created automation jobs.
 - Bot status, supported apps, supported recipes, and matching queue.
-- Job timelines and evidence screenshots.
+- Job timelines and inline evidence screenshot/transcript carousel.
 
 Primary tabs:
 
@@ -233,6 +322,7 @@ Primary tabs:
 - `Applications`
 - `Jobs`
 - `Bots`
+- `Slack`
 
 ## API Highlights
 
@@ -245,6 +335,15 @@ POST /api/v1/servicenow/intake/sync
 POST /api/v1/servicenow/writeback/run
 GET  /api/v1/servicenow/tickets
 GET  /api/v1/servicenow/tickets/{ticket_id}/events
+```
+
+Slack:
+
+```text
+GET  /api/v1/slack/status
+GET  /api/v1/slack/access-requests
+GET  /api/v1/slack/outbox
+GET  /api/v1/slack/ticket-threads
 ```
 
 Bots and jobs:
@@ -279,7 +378,8 @@ Read in this order:
 1. [Architecture](docs/ARCHITECTURE.md)
 2. [Setup](docs/SETUP.md)
 3. [Implementation Decisions](docs/IMPLEMENTATION_DECISIONS.md)
-4. [Windows Agent Next Phase Plan](docs/WINDOWS_AGENT_NEXT_PHASE_PLAN.md)
+4. [Slack Integration Plan](docs/SLACK_INTEGRATION_PLAN.md)
+5. [Windows Agent Next Phase Plan](docs/WINDOWS_AGENT_NEXT_PHASE_PLAN.md)
 
 Stakeholder-friendly HTML versions are kept beside the Markdown docs.
 
@@ -289,7 +389,8 @@ Stakeholder-friendly HTML versions are kept beside the Markdown docs.
 - Runtime/recipe metadata is still mostly code/config, not a full recipe catalog.
 - Evidence storage is local for the POC.
 - ServiceNow writeback currently targets incident-style fields.
-- Slack, Vault, WORM audit storage, and production packaging are future slices.
+- Slack MVP is implemented for live feed, `/aap` commands, and structured intake;
+  live workspace testing still requires Slack app credentials.
+- Vault, WORM audit storage, and production packaging are future slices.
 - Real client apps require onboarding validation before automation can be
   claimed.
-

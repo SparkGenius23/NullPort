@@ -249,3 +249,71 @@ class ServiceNowWorkerStatusRead(BaseModel):
     service_now_queue: dict[str, int]
     service_now_writeback_queue: dict[str, int]
     bot_job_queue: dict[str, int]
+
+
+class SlackStatusRead(BaseModel):
+    enabled: bool
+    configured: bool
+    live_feed_channel_id: str
+    outbox_counts: dict[str, int]
+    access_request_counts: dict[str, int]
+
+
+class SlackAccessRequestRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    status: str
+    workspace_id: str
+    channel_id: str
+    channel_name: str
+    user_id: str
+    user_name: str
+    message_ts: str
+    thread_ts: str
+    input_payload: dict[str, Any]
+    normalized_payload: dict[str, Any]
+    preview_payload: dict[str, Any]
+    confirmation_status: str
+    servicenow_number: str
+    servicenow_sys_id: str
+    created_job_ids: list[str]
+    last_error: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SlackOutboxItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    status: str
+    event_source_type: str
+    event_source_id: str
+    ticket_number: str
+    channel_id: str
+    parent_message_ts: str
+    thread_ts: str
+    operation: str
+    payload: dict[str, Any]
+    attempts: int
+    next_attempt_at: datetime | None
+    last_error: str
+    sent_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SlackTicketThreadRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ticket_number: str
+    servicenow_sys_id: str
+    origin: str
+    channel_id: str
+    parent_message_ts: str
+    thread_ts: str
+    latest_status: str
+    created_at: datetime
+    updated_at: datetime
