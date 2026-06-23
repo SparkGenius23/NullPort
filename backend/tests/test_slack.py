@@ -37,6 +37,10 @@ def test_slack_ticket_events_ignore_synced_refreshes():
     anyio.run(_slack_ticket_events_ignore_synced_refreshes)
 
 
+def test_slack_job_events_only_emit_major_milestones():
+    anyio.run(_slack_job_events_only_emit_major_milestones)
+
+
 def test_slack_access_request_list_reconciles_closed_ticket():
     anyio.run(_slack_access_request_list_reconciles_closed_ticket)
 
@@ -198,6 +202,55 @@ async def _slack_ticket_events_ignore_synced_refreshes():
         threads = list((await session.execute(select(SlackTicketThread))).scalars())
         assert items == []
         assert threads == []
+
+
+async def _slack_job_events_only_emit_major_milestones():
+    async with test_session() as session:
+        ticket = ServiceNowTicket(
+            number="INC0090005",
+            sys_id="job123",
+            table_name="incident",
+            short_description="IAM POC payroll request",
+            status="job_queued",
+        )
+        session.add(ticket)
+        await session.flush()
+        job = AutomationJob(
+            id=str(uuid4()),
+            application_id=str(uuid4()),
+            action="grant",
+            user_ref={"employee_id": "E1007"},
+            entitlement_ref={"role": "Payroll Viewer"},
+            recipe_key="standard_grant_role",
+            source_type="servicenow",
+            source_ref={"number": "INC0090005"},
+            approval_ref="INC0090005",
+        )
+
+        await slack.enqueue_job_event_milestone(
+            session,
+            job,
+            event_source_id="step-event",
+            event_type="step",
+            message="search_user",
+            settings=Settings(slack_bot_token="xoxb-test", slack_live_feed_channel_id="C1"),
+        )
+        items = list((await session.execute(select(SlackOutboxItem))).scalars())
+        assert items == []
+
+        await slack.enqueue_job_event_milestone(
+            session,
+            job,
+            event_source_id="started-event",
+            event_type="started",
+            message="started grant for E1007/Payroll Viewer",
+            settings=Settings(slack_bot_token="xoxb-test", slack_live_feed_channel_id="C1"),
+        )
+        items = list((await session.execute(select(SlackOutboxItem).order_by(SlackOutboxItem.created_at))).scalars())
+        assert [item.operation for item in items] == [
+            SlackOutboxOperation.POST_PARENT.value,
+            SlackOutboxOperation.POST_THREAD_REPLY.value,
+        ]
 
 
 async def _slack_access_request_list_reconciles_closed_ticket():

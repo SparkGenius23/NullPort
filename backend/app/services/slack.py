@@ -22,7 +22,7 @@ from app.db.models import (
     SlackTicketThread,
     TargetApplication,
 )
-from app.domain.enums import Action, SlackAccessRequestStatus, SlackOutboxOperation, SlackOutboxStatus
+from app.domain.enums import Action, EventType, SlackAccessRequestStatus, SlackOutboxOperation, SlackOutboxStatus
 from app.services import servicenow
 from app.services.applications import ensure_mainframe_demo_application, ensure_payroll_demo_application
 from app.services.exceptions import ConflictError, ForbiddenError, NotFoundError, UpstreamError
@@ -30,6 +30,15 @@ from app.services.exceptions import ConflictError, ForbiddenError, NotFoundError
 
 LOGGER = logging.getLogger(__name__)
 REQUEST_SOURCE = "slack"
+SLACK_JOB_MILESTONE_EVENT_TYPES = {
+    EventType.CLAIMED.value,
+    EventType.STARTED.value,
+    EventType.WARNING.value,
+    EventType.ERROR.value,
+    EventType.COMPLETED.value,
+    EventType.FAILED.value,
+    EventType.CANCELLED.value,
+}
 DEFAULT_LIMIT = 25
 TRANSIENT_SLACK_ERRORS = {"ratelimited", "internal_error", "fatal_error", "request_timeout", "service_unavailable"}
 
@@ -629,6 +638,8 @@ async def enqueue_job_event_milestone(
     message: str,
     settings: Settings | None = None,
 ) -> None:
+    if event_type not in SLACK_JOB_MILESTONE_EVENT_TYPES:
+        return
     try:
         source_ref = job.source_ref or {}
         number = source_ref.get("number")
