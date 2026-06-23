@@ -41,6 +41,15 @@ async def sync_tickets(session: SessionDep):
     return await service.sync_tickets(session)
 
 
+@router.post("/tickets/sync", response_model=ServiceNowSyncResult)
+async def sync_ticket(
+    session: SessionDep,
+    number: str | None = Query(default=None),
+    sys_id: str | None = Query(default=None),
+):
+    return await service.sync_ticket_by_number_or_sys_id(session, number=number, sys_id=sys_id)
+
+
 @router.post("/writeback/run", response_model=ServiceNowSyncResult)
 async def run_writeback(
     session: SessionDep,

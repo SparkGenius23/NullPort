@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.deps import get_session
+from app.api import servicenow as servicenow_api
 from app.db.base import Base, utcnow
 from app.domain.enums import WorkerStatus
 from app.main import create_app
@@ -54,6 +55,34 @@ async def app_client():
 
 def test_agent_claim_complete_and_evidence_flow():
     anyio.run(_agent_claim_complete_and_evidence_flow)
+
+
+def test_targeted_servicenow_sync_endpoint(monkeypatch):
+    anyio.run(_targeted_servicenow_sync_endpoint, monkeypatch)
+
+
+async def _targeted_servicenow_sync_endpoint(monkeypatch):
+    async def fake_sync_ticket(session, *, number=None, sys_id=None):
+        assert number == "INC0090006"
+        assert sys_id is None
+        return {
+            "ok": True,
+            "fetched": 1,
+            "created": 0,
+            "updated": 1,
+            "parsed": 1,
+            "queued": 1,
+            "writebacks": 0,
+            "message": "Synced ServiceNow ticket INC0090006; parsed 1; queued 1.",
+        }
+
+    monkeypatch.setattr(servicenow_api.service, "sync_ticket_by_number_or_sys_id", fake_sync_ticket)
+
+    async with app_client() as client:
+        response = await client.post("/api/v1/servicenow/tickets/sync?number=INC0090006")
+
+    assert response.status_code == 200
+    assert response.json()["queued"] == 1
 
 
 async def _agent_claim_complete_and_evidence_flow():
