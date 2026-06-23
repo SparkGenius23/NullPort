@@ -113,6 +113,10 @@ SN_PASS=&lt;your-password&gt;</code></pre>
   <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot
 scripts/servicenow_cli.py ping
 scripts/servicenow_cli.py list</code></pre>
+  <p>The CLI defaults to a 90 second HTTP timeout because ServiceNow PDI
+  incident creation plus attachment upload can be slow. If a create call times
+  out, check recent incidents before retrying so you do not create duplicate
+  demo tickets.</p>
   <p>Default ServiceNow intake query:</p>
   <pre><code>table: incident
 query: short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on</code></pre>

@@ -81,6 +81,10 @@ scripts/servicenow_cli.py ping
 scripts/servicenow_cli.py list
 ```
 
+The CLI defaults to a 90 second HTTP timeout because ServiceNow PDI incident
+creation plus attachment upload can be slow. If a create call times out, check
+recent incidents before retrying so you do not create duplicate demo tickets.
+
 The new backend defaults to the same initial PDI ticket query:
 
 ```text

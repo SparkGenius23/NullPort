@@ -38,6 +38,7 @@ import requests
 
 DEFAULT_QUERY = "short_descriptionLIKEIAM POC^ORDERBYDESCsys_created_on"
 DEFAULT_FIELDS = "number,sys_id,short_description,state,active,sys_created_on"
+DEFAULT_TIMEOUT_SECONDS = 90.0
 DEFAULT_LOCAL_BACKEND_URL = "http://127.0.0.1:8000/api/v1"
 DEFAULT_WINDOWS_BACKEND_URL = "http://192.168.122.1:8000/api/v1"
 DEFAULT_WINDOWS_AGENT_NAME = "payroll-bot-01"
@@ -1145,7 +1146,12 @@ def add_common(parser: argparse.ArgumentParser) -> None:
         default="SN_PASS",
         help="env var containing password; defaults to SN_PASS; AAP_SERVICENOW_PASSWORD is also supported",
     )
-    parser.add_argument("--timeout", type=float, default=30.0)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help=f"HTTP timeout seconds; defaults to {DEFAULT_TIMEOUT_SECONDS:g} because PDI attachment calls can be slow",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

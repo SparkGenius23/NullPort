@@ -1024,6 +1024,7 @@ function ServiceNowTicketTable({
                 aria-selected={selected}
                 aria-label={`Select ticket ${ticket.number}`}
                 className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-testid="servicenow-ticket-row"
                 data-state={selected ? "selected" : undefined}
                 onClick={() => onSelect(ticket.id)}
                 onKeyDown={(event) => onSelectableRowKeyDown(event, () => onSelect(ticket.id))}

@@ -206,7 +206,7 @@ async function runChecks() {
   await waitForText(`${serviceNowTickets.length} ServiceNow total`);
 
   const activeServiceNow = await evaluate(`(() => {
-    const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
+    const rows = Array.from(document.querySelectorAll('[data-testid="servicenow-ticket-row"]')).map((row) => row.innerText);
     return {
       selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
       body: document.body.innerText,
@@ -221,6 +221,7 @@ async function runChecks() {
   })()`);
   const activeServiceNowScreenshot = await screenshot("aap-ui-servicenow-incoming.png");
   assert(activeServiceNow.selectedTab === "ServiceNow", "ServiceNow should be the default selected tab");
+  assert(activeServiceNow.rows.length === expectedIncomingTickets, "Incoming ServiceNow table should render one row per incoming ticket");
   assert(!activeServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "Incoming ServiceNow table should hide closed/escalated/parse_failed rows");
   assert(!activeServiceNow.queueFilter || activeServiceNow.queueFilter.mode === "incoming", "Incoming ServiceNow filter should be the default queue mode");
   assert(new RegExp(`Incoming Tickets\\s+${expectedIncomingTickets}\\b`).test(activeServiceNow.incomingMetric), "Top ServiceNow metric should show incoming ticket count");
@@ -232,7 +233,7 @@ async function runChecks() {
 
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {
-    const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
+    const rows = Array.from(document.querySelectorAll('[data-testid="servicenow-ticket-row"]')).map((row) => row.innerText);
     return {
       rows,
       statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
@@ -241,6 +242,7 @@ async function runChecks() {
   })()`);
   const allServiceNowScreenshot = await screenshot("aap-ui-servicenow-all.png");
   assert(allServiceNow.queueFilter?.mode === "all", "All ServiceNow filter should persist all mode");
+  assert(allServiceNow.rows.length === serviceNowTickets.length, "All ServiceNow table should render one row per synced ticket");
   assert(allServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "All ServiceNow table should show terminal statuses");
   assert(/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(allServiceNow.statusFilterSummary), "All status filters should expose terminal statuses");
 
