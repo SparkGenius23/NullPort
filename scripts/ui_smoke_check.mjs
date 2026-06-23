@@ -10,6 +10,16 @@ const screenshotDir = process.env.AAP_UI_SMOKE_SCREENSHOT_DIR || "/tmp";
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "aap-ui-smoke-"));
 const debugUrl = `http://127.0.0.1:${debugPort}/json`;
 const serviceNowQueueFilterKey = "aap.dashboard.serviceNow.queueFilter";
+const serviceNowTerminalStatuses = new Set([
+  "closed",
+  "completed",
+  "escalated",
+  "parse_failed",
+  "cancelled",
+  "canceled",
+  "duplicate",
+  "ignored",
+]);
 
 const browser = spawn(
   chromiumPath,
@@ -62,7 +72,9 @@ async function waitForDebugPort() {
 
 async function runChecks() {
   const workerStatus = await fetchJson("/api/v1/servicenow/worker/status");
+  const serviceNowTickets = await fetchJson("/api/v1/servicenow/tickets");
   const expectedQueuedJobs = workerStatus.bot_job_queue?.queued ?? 0;
+  const expectedIncomingTickets = serviceNowTickets.filter((ticket) => !serviceNowTerminalStatuses.has(ticket.status)).length;
   const pages = await (await fetch(debugUrl)).json();
   const page = pages.find((item) => item.type === "page");
   if (!page) throw new Error("No Chrome page target found");
@@ -129,6 +141,27 @@ async function runChecks() {
     `, true);
   }
 
+  async function waitForText(text) {
+    await evaluate(`
+      new Promise((resolve, reject) => {
+        const expected = ${JSON.stringify(text)};
+        const started = Date.now();
+        const tick = () => {
+          if ((document.body?.innerText || "").includes(expected)) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() - started > 15000) {
+            reject(new Error("dashboard text did not appear: " + expected));
+            return;
+          }
+          setTimeout(tick, 100);
+        };
+        tick();
+      })
+    `, true);
+  }
+
   async function navigate() {
     await send("Page.navigate", { url: baseUrl });
     await waitForReady();
@@ -170,6 +203,7 @@ async function runChecks() {
   await navigate();
   await evaluate("localStorage.clear()");
   await navigate();
+  await waitForText(`${serviceNowTickets.length} ServiceNow total`);
 
   const activeServiceNow = await evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
@@ -177,6 +211,7 @@ async function runChecks() {
       selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
       body: document.body.innerText,
       rows,
+      incomingMetric: document.querySelector('[data-testid="metric-servicenow-incoming"]')?.innerText || "",
       intakeSummary: Array.from(document.querySelectorAll("h3"))
         .find((item) => (item.textContent || "").trim() === "service_now_intake")
         ?.parentElement?.innerText || "",
@@ -188,6 +223,8 @@ async function runChecks() {
   assert(activeServiceNow.selectedTab === "ServiceNow", "ServiceNow should be the default selected tab");
   assert(!activeServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "Incoming ServiceNow table should hide closed/escalated/parse_failed rows");
   assert(!activeServiceNow.queueFilter || activeServiceNow.queueFilter.mode === "incoming", "Incoming ServiceNow filter should be the default queue mode");
+  assert(new RegExp(`Incoming Tickets\\s+${expectedIncomingTickets}\\b`).test(activeServiceNow.incomingMetric), "Top ServiceNow metric should show incoming ticket count");
+  assert(activeServiceNow.incomingMetric.includes(`${serviceNowTickets.length} ServiceNow total`), "Top ServiceNow metric should preserve total ServiceNow context");
   assert(new RegExp(`Bot Queue\\s+${expectedQueuedJobs}\\b`).test(activeServiceNow.body), "Top Bot Queue metric should match backend worker queue status");
   assert(/\bincoming:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should foreground incoming count");
   assert(!/\bclosed:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should hide terminal closed buckets");

@@ -157,6 +157,10 @@ export function App() {
     () => sortServiceNowTickets(snowTickets.data ?? []),
     [snowTickets.data]
   );
+  const incomingServiceNowTicketCount = useMemo(
+    () => sortedServiceNowTickets.filter(isIncomingServiceNowTicket).length,
+    [sortedServiceNowTickets]
+  );
   const filteredServiceNowTickets = useMemo(
     () => filterServiceNowTickets(sortedServiceNowTickets, serviceNowQueueFilter),
     [sortedServiceNowTickets, serviceNowQueueFilter]
@@ -230,11 +234,17 @@ export function App() {
         {queryErrors.length ? <QueryErrorBanner errors={queryErrors} /> : null}
 
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Metric icon={<Database />} label="Applications" value={visibleApplications.length} />
-          <Metric icon={<Bot />} label="Bots" value={activeBots.length} />
-          <Metric icon={<TicketCheck />} label="ServiceNow" value={snowTickets.data?.length ?? 0} />
-          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [], visibleApplications)} />
-          <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} />
+          <Metric icon={<Database />} label="Applications" value={visibleApplications.length} description="enabled apps" />
+          <Metric icon={<Bot />} label="Bots" value={activeBots.length} description="recent automation bots" />
+          <Metric
+            icon={<TicketCheck />}
+            label="Incoming Tickets"
+            value={incomingServiceNowTicketCount}
+            description={`${sortedServiceNowTickets.length} ServiceNow total`}
+            testId="metric-servicenow-incoming"
+          />
+          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [], visibleApplications)} description="active app jobs" />
+          <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} description="backend processes" />
         </section>
 
         <Tabs value={selectedTab} onValueChange={setActiveTab}>
@@ -1438,14 +1448,27 @@ function HealthPill({ checking, error, status }: { checking: boolean; error: unk
   );
 }
 
-function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: number }) {
+function Metric({
+  icon,
+  label,
+  value,
+  description,
+  testId
+}: {
+  icon: ReactNode;
+  label: string;
+  value: number;
+  description?: string;
+  testId?: string;
+}) {
   return (
-    <Card size="sm" className="bg-card/80 shadow-sm">
+    <Card size="sm" className="bg-card/80 shadow-sm" data-testid={testId}>
       <CardContent className="flex items-center gap-3">
         <div className="text-primary">{icon}</div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm text-muted-foreground">{label}</p>
           <p className="text-2xl font-semibold">{value}</p>
+          {description ? <p className="truncate text-xs text-muted-foreground">{description}</p> : null}
         </div>
       </CardContent>
     </Card>
