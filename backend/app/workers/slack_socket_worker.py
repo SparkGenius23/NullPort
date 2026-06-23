@@ -44,7 +44,7 @@ def build_preview_blocks(request: Any) -> list[dict[str, Any]]:
     ]
 
 
-def request_modal(trigger_channel_id: str) -> dict[str, Any]:
+def request_modal(trigger_channel_id: str, options: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "type": "modal",
         "callback_id": "aap_request_modal",
@@ -53,13 +53,31 @@ def request_modal(trigger_channel_id: str) -> dict[str, Any]:
         "submit": {"type": "plain_text", "text": "Preview"},
         "close": {"type": "plain_text", "text": "Cancel"},
         "blocks": [
-            input_block("app", "Application key", "payroll_management"),
-            input_block("employee", "Target user", "E1007"),
-            input_block("action", "Action", "grant"),
-            input_block("role", "Entitlement / role / group", "Payroll Viewer"),
+            request_option_block(options),
+            input_block("employee", "Target user", "E1007 or ZZZ1009"),
             input_block("reason", "Business reason", "Demo access request"),
-            input_block("target_bot", "Target bot (optional)", "payroll-bot-01", optional=True),
         ],
+    }
+
+
+def request_option_block(options: list[dict[str, Any]]) -> dict[str, Any]:
+    slack_options = [
+        {
+            "text": {"type": "plain_text", "text": slack.request_option_label(option)[:75]},
+            "value": slack.request_option_value(option)[:75],
+        }
+        for option in options
+    ]
+    return {
+        "type": "input",
+        "block_id": "request_option",
+        "label": {"type": "plain_text", "text": "Access"},
+        "element": {
+            "type": "static_select",
+            "action_id": "value",
+            "placeholder": {"type": "plain_text", "text": "Choose supported access"},
+            "options": slack_options,
+        },
     }
 
 
@@ -82,7 +100,8 @@ def modal_values(view: dict[str, Any]) -> dict[str, str]:
     fields: dict[str, str] = {}
     for block_id, actions in values.items():
         action = actions.get("value", {})
-        fields[block_id] = str(action.get("value") or "").strip()
+        selected = action.get("selected_option") or {}
+        fields[block_id] = str(selected.get("value") or action.get("value") or "").strip()
     return {key: value for key, value in fields.items() if value}
 
 
@@ -219,7 +238,11 @@ async def run_socket_mode() -> None:
                         )
                         await respond(blocks=build_preview_blocks(request), text=slack.preview_text(request))
                     else:
-                        await client.views_open(trigger_id=body["trigger_id"], view=request_modal(str(body.get("channel_id", ""))))
+                        options = await slack.supported_options(session)
+                        await client.views_open(
+                            trigger_id=body["trigger_id"],
+                            view=request_modal(str(body.get("channel_id", "")), options),
+                        )
                 else:
                     await respond(f"Unknown `/aap` command `{command}`.\n\n{await slack.help_text()}")
             except Exception as exc:

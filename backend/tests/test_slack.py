@@ -13,6 +13,7 @@ from app.db.base import Base
 from app.db.models import AutomationJob, ServiceNowTicket, ServiceNowTicketEvent, SlackAccessRequest, SlackOutboxItem, SlackTicketThread
 from app.domain.enums import SlackOutboxOperation, SlackOutboxStatus
 from app.services import slack
+from app.workers import slack_socket_worker
 
 
 TEST_DATABASE_URL = os.environ.get(
@@ -45,6 +46,10 @@ def test_slack_access_request_list_reconciles_closed_ticket():
     anyio.run(_slack_access_request_list_reconciles_closed_ticket)
 
 
+def test_slack_request_option_modal_hides_routing_internals():
+    anyio.run(_slack_request_option_modal_hides_routing_internals)
+
+
 async def _slack_supported_options_and_preview():
     async with test_session() as session:
         options = await slack.supported_options(session)
@@ -73,6 +78,7 @@ async def _slack_supported_options_and_preview():
         assert request.status == "previewed"
         assert request.normalized_payload["recipe_key"] == "standard_grant_role"
         assert "Confirm and create ServiceNow ticket" in slack.preview_text(request)
+        assert "Recipe:" not in slack.preview_text(request)
 
 
 async def _slack_confirm_creates_servicenow_ticket_and_correlates_job():
@@ -287,6 +293,40 @@ async def _slack_access_request_list_reconciles_closed_ticket():
 
         assert rows[0].id == request.id
         assert rows[0].status == "completed"
+
+
+async def _slack_request_option_modal_hides_routing_internals():
+    async with test_session() as session:
+        options = await slack.supported_options(session)
+        payroll_viewer = next(option for option in options if option["label"] == "Grant Payroll Viewer")
+        request = await slack.create_access_request(
+            session,
+            context=slack.SlackContext(workspace_id="T1", channel_id="C1", user_id="U1", user_name="Bhavesh"),
+            fields={
+                "request_option": slack.request_option_value(payroll_viewer),
+                "employee": "E1007",
+                "reason": "least privilege access for payroll report",
+            },
+            settings=Settings(slack_allowed_requester_ids="U1"),
+        )
+        modal = slack_socket_worker.request_modal("C1", options)
+        modal_text = str(modal)
+
+        assert request.normalized_payload["app_key"] == "payroll_management"
+        assert request.normalized_payload["action"] == "grant"
+        assert request.normalized_payload["role"] == "Payroll Viewer"
+        assert request.normalized_payload["recipe_key"] == "standard_grant_role"
+        assert request.input_payload == {
+            "request_option": slack.request_option_value(payroll_viewer),
+            "employee": "E1007",
+            "reason": "least privilege access for payroll report",
+        }
+        assert slack.request_option_label(payroll_viewer) == "Payroll Management App - Grant Payroll Viewer"
+        assert "target_bot" not in modal_text
+        assert "Application key" not in modal_text
+        assert "recipe_key" not in modal_text
+        assert "Target user" in modal_text
+        assert "Business reason" in modal_text
 
 
 class FakeSlackClient:

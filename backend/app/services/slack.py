@@ -173,6 +173,44 @@ async def supported_options(session: AsyncSession) -> list[dict[str, Any]]:
     return options
 
 
+def request_option_value(option: dict[str, Any]) -> str:
+    entitlement = str(option.get("entitlement", ""))
+    return "|".join([str(option.get("app_key", "")), str(option.get("action", "")), entitlement])
+
+
+def request_option_label(option: dict[str, Any]) -> str:
+    label = str(option.get("label") or "").strip()
+    app_name = str(option.get("app_name") or option.get("app_key") or "").strip()
+    if label and app_name:
+        return f"{app_name} - {label}"
+    return label or app_name or request_option_value(option)
+
+
+async def expand_request_option_fields(session: AsyncSession, fields: dict[str, Any]) -> dict[str, Any]:
+    option_value = str(fields.get("request_option") or fields.get("option") or fields.get("access") or "").strip()
+    if not option_value:
+        return fields
+
+    options = await supported_options(session)
+    option = next((item for item in options if request_option_value(item) == option_value), None)
+    if option is None:
+        raise ConflictError("unsupported Slack request option")
+
+    expanded = dict(fields)
+    expanded["app"] = option["app_key"]
+    expanded["action"] = option["action"]
+    entitlement = str(option.get("entitlement") or "")
+    entitlement_type = str(option.get("entitlement_type") or "role")
+    if entitlement:
+        expanded[entitlement_type if entitlement_type in {"role", "group"} else "entitlement"] = entitlement
+        expanded["entitlement"] = entitlement
+    else:
+        expanded.pop("role", None)
+        expanded.pop("group", None)
+        expanded.pop("entitlement", None)
+    return expanded
+
+
 async def help_text() -> str:
     return "\n".join(
         [
@@ -379,6 +417,7 @@ async def get_access_request(session: AsyncSession, request_id: str) -> SlackAcc
 
 
 async def normalize_and_validate_request(session: AsyncSession, fields: dict[str, Any]) -> dict[str, Any]:
+    fields = await expand_request_option_fields(session, fields)
     normalized = servicenow.normalize_automation_request(fields)
     reason = str(fields.get("reason") or fields.get("business_reason") or "").strip()
     if not reason:
@@ -412,7 +451,7 @@ async def build_preview_payload(
         "Create ServiceNow ticket",
         "Run ServiceNow intake",
         "Queue one automation job",
-        f"Bot executes recipe {normalized['recipe_key']}",
+        f"Bot performs {normalized['action']} for {normalized.get('role') or 'account'}",
         "Upload evidence",
         "Write back final ServiceNow state",
     ]
@@ -447,7 +486,6 @@ def preview_text(row: SlackAccessRequest) -> str:
         f"Target user: `{preview.get('target_user', '-')}`",
         f"Action: `{preview.get('action', '-')}`",
         f"Entitlement: `{preview.get('entitlement') or 'account'}`",
-        f"Recipe: `{preview.get('recipe_key', '-')}`",
         f"Business reason: {preview.get('business_reason', '-')}",
         "",
         "Expected automation:",

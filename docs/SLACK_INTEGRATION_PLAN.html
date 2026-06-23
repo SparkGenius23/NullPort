@@ -52,7 +52,7 @@
 
   <h2>Request Intake Flow</h2>
   <pre><code>/aap request
-  -> Slack modal collects structured fields
+  -> Slack modal collects Access, Target user, and Business reason
   -> backend creates Slack Access Request
   -> backend validates supported app/action/entitlement
   -> backend shows Confirmation Preview
@@ -65,9 +65,11 @@
   -> Slack Ticket Thread shows milestone updates</code></pre>
 
   <h2>Confirmation Preview</h2>
-  <p>The preview should show application, target user, action, entitlement,
-  recipe key, expected automation path, requester/source details, and business
-  reason. Buttons should be:</p>
+  <p>The preview should show application, target user, action, access, business
+  reason, and expected automation steps. Normal requesters should not see
+  <code>app_key</code>, <code>recipe_key</code>, <code>runtime_type</code>,
+  <code>capability</code>, <code>target_bot</code>, requester metadata, or
+  source workspace details. Buttons should be:</p>
   <pre><code>Confirm and create ServiceNow ticket
 Edit request
 Cancel</code></pre>
@@ -88,7 +90,10 @@ email=e1007@example.test
 action=grant
 role=Payroll Viewer
 reason=&lt;business reason&gt;
-target_bot=&lt;optional demo bot&gt;</code></pre>
+target_bot=</code></pre>
+  <p>The friendly Slack modal does not ask requesters for <code>target_bot</code>;
+  the field is left blank unless a deterministic demo/debug shortcut explicitly
+  supplies it.</p>
 
   <h2>Live Feed</h2>
   <p>The live feed covers all platform-tracked tickets, not only Slack-created requests.</p>

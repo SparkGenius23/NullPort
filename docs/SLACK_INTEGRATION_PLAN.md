@@ -80,7 +80,7 @@ in `TargetApplication.config`.
 
 ```text
 /aap request
-  -> Slack modal collects structured fields
+  -> Slack modal collects Access, Target user, and Business reason
   -> backend creates Slack Access Request in draft/previewed state
   -> backend validates supported app/action/entitlement
   -> backend shows Confirmation Preview
@@ -104,12 +104,21 @@ The confirmation preview should show:
 Application
 Target user
 Action
-Entitlement / role / group
-Recipe key
-Expected automation path
+Access
+Business reason
+Expected automation steps
+```
+
+Normal requesters should not see:
+
+```text
+app_key
+recipe_key
+runtime_type
+capability
+target_bot
 Requester Slack user id/name
 Source workspace/channel/message timestamp
-Business reason
 ```
 
 Buttons:
@@ -143,11 +152,13 @@ email=e1007@example.test
 action=grant
 role=Payroll Viewer
 reason=<business reason>
-target_bot=<optional demo bot>
+target_bot=
 ```
 
 The existing ServiceNow text parser can then create the same internal job shape
 used by ServiceNow-native and CLI-created demo tickets.
+The friendly Slack modal does not ask requesters for `target_bot`; the field is
+left blank unless a deterministic demo/debug shortcut explicitly supplies it.
 
 ## Slack Access Request Lifecycle
 
