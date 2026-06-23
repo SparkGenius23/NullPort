@@ -39,6 +39,13 @@ internal sealed class MainForm : Form
     private TextBox _password = null!;
     private Label _loginStatus = null!;
     private Panel _workspace = null!;
+    private Panel _contentHost = null!;
+    private Panel _employeeListView = null!;
+    private Panel _employeeDetailView = null!;
+    private Panel _editAccessView = null!;
+    private Panel _reviewChangesView = null!;
+    private Panel _saveConfirmationView = null!;
+    private Panel _activityAuditView = null!;
     private TextBox _search = null!;
     private DataGridView _employeeGrid = null!;
     private TextBox _employee = null!;
@@ -56,9 +63,19 @@ internal sealed class MainForm : Form
     private Button _grantButton = null!;
     private Button _removeButton = null!;
     private Button _disableButton = null!;
+    private TextBox _reviewEmployee = null!;
+    private TextBox _reviewAction = null!;
+    private TextBox _reviewRole = null!;
+    private TextBox _reviewPrevious = null!;
+    private TextBox _reviewNew = null!;
+    private TextBox _saveSummary = null!;
+    private TextBox _savePrevious = null!;
+    private TextBox _saveNew = null!;
+    private TextBox _auditSnapshot = null!;
     private Label _status = null!;
 
     private UserRecord? _selected;
+    private AccessChangeDraft? _pendingChange;
 
     public MainForm()
     {
@@ -145,13 +162,14 @@ internal sealed class MainForm : Form
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            RowCount = 4,
+            RowCount = 5,
             ColumnCount = 1,
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         _workspace.Controls.Add(root);
 
         var header = new Label
@@ -163,20 +181,53 @@ internal sealed class MainForm : Form
         };
         root.Controls.Add(header, 0, 0);
 
-        var body = new SplitContainer
+        var nav = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            SplitterDistance = 430,
-            FixedPanel = FixedPanel.None,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(0, 4, 0, 4),
         };
-        root.Controls.Add(body, 0, 1);
+        root.Controls.Add(nav, 0, 1);
+        nav.Controls.Add(NavButton("btnNavEmployeeList", "Employee List", () => ShowView(_employeeListView, "Employee list ready.")));
+        nav.Controls.Add(NavButton("btnNavEmployeeDetail", "Employee Detail", () =>
+        {
+            if (RequireSelected(out _)) ShowView(_employeeDetailView, "Employee detail ready.");
+        }));
+        nav.Controls.Add(NavButton("btnNavEditAccess", "Edit Access", () =>
+        {
+            if (RequireSelected(out _)) ShowView(_editAccessView, "Edit access ready.");
+        }));
+        nav.Controls.Add(NavButton("btnNavActivityAudit", "Activity / Audit", () => ShowAuditView()));
 
-        BuildEmployeeList(body.Panel1);
-        BuildEmployeeDetail(body.Panel2);
-        BuildRolePanel(root);
+        _contentHost = new Panel
+        {
+            Name = "pnlWorkflowHost",
+            AccessibleName = "pnlWorkflowHost",
+            Dock = DockStyle.Fill,
+        };
+        root.Controls.Add(_contentHost, 0, 2);
+
+        _employeeListView = ViewPanel("pnlEmployeeList");
+        _employeeDetailView = ViewPanel("pnlEmployeeDetail");
+        _editAccessView = ViewPanel("pnlEditAccess");
+        _reviewChangesView = ViewPanel("pnlReviewChanges");
+        _saveConfirmationView = ViewPanel("pnlSaveConfirmation");
+        _activityAuditView = ViewPanel("pnlActivityAudit");
+        BuildEmployeeList(_employeeListView);
+        BuildEmployeeDetail(_employeeDetailView);
+        BuildEditAccessView(_editAccessView);
+        BuildReviewChangesView(_reviewChangesView);
+        BuildSaveConfirmationView(_saveConfirmationView);
+        BuildActivityAuditView(_activityAuditView);
 
         _status = StatusLabel("lblStatus");
         root.Controls.Add(_status, 0, 3);
+
+        _activityLog = TextBox("txtActivityLog", multiline: true);
+        _activityLog.ReadOnly = true;
+        _activityLog.ScrollBars = ScrollBars.Vertical;
+        root.Controls.Add(_activityLog, 0, 4);
 
         AcceptButton = login;
     }
@@ -186,11 +237,12 @@ internal sealed class MainForm : Form
         var panel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            RowCount = 2,
+            RowCount = 3,
             Padding = new Padding(0, 0, 12, 0),
         };
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         parent.Controls.Add(panel);
 
         var searchFlow = new FlowLayoutPanel
@@ -229,6 +281,21 @@ internal sealed class MainForm : Form
         _employeeGrid.DataSource = _employeeBinding;
         _employeeGrid.SelectionChanged += (_, _) => SelectGridEmployee();
         panel.Controls.Add(_employeeGrid, 0, 1);
+
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            Padding = new Padding(0, 8, 0, 0),
+        };
+        var open = Button("btnOpenEmployeeDetails", "Open Details", 130);
+        open.Click += (_, _) =>
+        {
+            if (RequireSelected(out _)) ShowView(_employeeDetailView, "Employee detail ready.");
+        };
+        footer.Controls.Add(open);
+        panel.Controls.Add(footer, 0, 2);
     }
 
     private void BuildEmployeeDetail(Control parent)
@@ -250,8 +317,8 @@ internal sealed class MainForm : Form
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         details.Controls.Add(grid);
 
         AddReadOnlyField(grid, "Employee", out _employee, "txtSelectedEmployee", 0, 0);
@@ -270,25 +337,41 @@ internal sealed class MainForm : Form
         grid.SetColumnSpan(_currentRoles, 3);
         grid.Controls.Add(_currentRoles, 1, 4);
 
-        grid.Controls.Add(new Label { Text = "Activity Log", Dock = DockStyle.Fill }, 0, 5);
-        _activityLog = TextBox("txtActivityLog", multiline: true);
-        _activityLog.ReadOnly = true;
-        _activityLog.ScrollBars = ScrollBars.Vertical;
-        grid.SetColumnSpan(_activityLog, 3);
-        grid.Controls.Add(_activityLog, 1, 5);
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(0, 8, 0, 0),
+        };
+        var edit = Button("btnOpenEditAccess", "Edit Access", 120);
+        edit.Click += (_, _) =>
+        {
+            if (RequireSelected(out _)) ShowView(_editAccessView, "Edit access ready.");
+        };
+        var audit = Button("btnOpenActivityAudit", "Activity / Audit", 130);
+        audit.Click += (_, _) => ShowAuditView();
+        var back = Button("btnBackToEmployeeList", "Back to List", 120);
+        back.Click += (_, _) => ShowView(_employeeListView, "Employee list ready.");
+        actions.Controls.Add(edit);
+        actions.Controls.Add(audit);
+        actions.Controls.Add(back);
+        grid.SetColumnSpan(actions, 4);
+        grid.Controls.Add(actions, 0, 5);
     }
 
-    private void BuildRolePanel(TableLayoutPanel root)
+    private void BuildEditAccessView(Control parent)
     {
         var rolePanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 3,
+            Padding = new Padding(8),
         };
         rolePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
         rolePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
         rolePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
-        root.Controls.Add(rolePanel, 0, 2);
+        parent.Controls.Add(rolePanel);
 
         var grant = new GroupBox { Text = "Grant Role", Dock = DockStyle.Fill };
         var grantFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12, 18, 12, 10) };
@@ -319,11 +402,225 @@ internal sealed class MainForm : Form
         rolePanel.Controls.Add(account, 2, 0);
     }
 
+    private void BuildReviewChangesView(Control parent)
+    {
+        var review = new GroupBox { Text = "Review Access Change", Dock = DockStyle.Fill };
+        parent.Controls.Add(review);
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(14),
+            ColumnCount = 4,
+            RowCount = 6,
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        review.Controls.Add(grid);
+
+        AddReadOnlyField(grid, "Employee", out _reviewEmployee, "txtReviewEmployee", 0, 0);
+        AddReadOnlyField(grid, "Action", out _reviewAction, "txtReviewAction", 2, 0);
+        AddReadOnlyField(grid, "Role", out _reviewRole, "txtReviewRole", 0, 1);
+
+        grid.Controls.Add(new Label { Text = "Previous Value", Dock = DockStyle.Fill }, 0, 2);
+        _reviewPrevious = TextBox("txtPreviousAccessValue", multiline: true);
+        _reviewPrevious.ReadOnly = true;
+        _reviewPrevious.ScrollBars = ScrollBars.Vertical;
+        grid.SetColumnSpan(_reviewPrevious, 3);
+        grid.Controls.Add(_reviewPrevious, 1, 2);
+
+        grid.Controls.Add(new Label { Text = "New Value", Dock = DockStyle.Fill }, 0, 3);
+        _reviewNew = TextBox("txtNewAccessValue", multiline: true);
+        _reviewNew.ReadOnly = true;
+        _reviewNew.ScrollBars = ScrollBars.Vertical;
+        grid.SetColumnSpan(_reviewNew, 3);
+        grid.Controls.Add(_reviewNew, 1, 3);
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+        };
+        var save = Button("btnSaveAccessChange", "Save Change", 130);
+        save.Click += (_, _) => SaveAccessChange();
+        var back = Button("btnBackToEditAccess", "Back to Edit", 120);
+        back.Click += (_, _) => ShowView(_editAccessView, "Edit access ready.");
+        actions.Controls.Add(save);
+        actions.Controls.Add(back);
+        grid.SetColumnSpan(actions, 4);
+        grid.Controls.Add(actions, 0, 5);
+    }
+
+    private void BuildSaveConfirmationView(Control parent)
+    {
+        var save = new GroupBox { Text = "Save Confirmation", Dock = DockStyle.Fill };
+        parent.Controls.Add(save);
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(14),
+            ColumnCount = 4,
+            RowCount = 5,
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        save.Controls.Add(grid);
+
+        grid.Controls.Add(new Label { Text = "Result", Dock = DockStyle.Fill }, 0, 0);
+        _saveSummary = TextBox("txtSaveSummary");
+        _saveSummary.ReadOnly = true;
+        grid.SetColumnSpan(_saveSummary, 3);
+        grid.Controls.Add(_saveSummary, 1, 0);
+
+        grid.Controls.Add(new Label { Text = "Previous Value", Dock = DockStyle.Fill }, 0, 1);
+        _savePrevious = TextBox("txtSavePreviousValue", multiline: true);
+        _savePrevious.ReadOnly = true;
+        _savePrevious.ScrollBars = ScrollBars.Vertical;
+        grid.SetColumnSpan(_savePrevious, 3);
+        grid.Controls.Add(_savePrevious, 1, 1);
+
+        grid.Controls.Add(new Label { Text = "New Value", Dock = DockStyle.Fill }, 0, 2);
+        _saveNew = TextBox("txtSaveNewValue", multiline: true);
+        _saveNew.ReadOnly = true;
+        _saveNew.ScrollBars = ScrollBars.Vertical;
+        grid.SetColumnSpan(_saveNew, 3);
+        grid.Controls.Add(_saveNew, 1, 2);
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+        };
+        var detail = Button("btnReturnToEmployeeDetail", "Employee Detail", 140);
+        detail.Click += (_, _) => ShowView(_employeeDetailView, "Employee detail ready.");
+        var audit = Button("btnSaveViewAudit", "Activity / Audit", 130);
+        audit.Click += (_, _) => ShowAuditView();
+        actions.Controls.Add(detail);
+        actions.Controls.Add(audit);
+        grid.SetColumnSpan(actions, 4);
+        grid.Controls.Add(actions, 0, 4);
+    }
+
+    private void BuildActivityAuditView(Control parent)
+    {
+        var audit = new GroupBox { Text = "Activity / Audit", Dock = DockStyle.Fill };
+        parent.Controls.Add(audit);
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(14),
+            ColumnCount = 1,
+            RowCount = 2,
+        };
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        audit.Controls.Add(grid);
+
+        _auditSnapshot = TextBox("txtActivityAudit", multiline: true);
+        _auditSnapshot.ReadOnly = true;
+        _auditSnapshot.ScrollBars = ScrollBars.Vertical;
+        _auditSnapshot.Dock = DockStyle.Fill;
+        grid.Controls.Add(_auditSnapshot, 0, 0);
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+        };
+        var list = Button("btnAuditBackToList", "Employee List", 130);
+        list.Click += (_, _) => ShowView(_employeeListView, "Employee list ready.");
+        var detail = Button("btnAuditBackToDetail", "Employee Detail", 140);
+        detail.Click += (_, _) =>
+        {
+            if (RequireSelected(out _)) ShowView(_employeeDetailView, "Employee detail ready.");
+        };
+        actions.Controls.Add(detail);
+        actions.Controls.Add(list);
+        grid.Controls.Add(actions, 0, 1);
+    }
+
+    private Panel ViewPanel(string name)
+    {
+        var panel = new Panel
+        {
+            Name = name,
+            AccessibleName = name,
+            Dock = DockStyle.Fill,
+            Visible = false,
+        };
+        _contentHost.Controls.Add(panel);
+        return panel;
+    }
+
+    private Button NavButton(string name, string text, Action action)
+    {
+        var button = Button(name, text, 140);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private void ShowView(Panel view, string status)
+    {
+        foreach (Control control in _contentHost.Controls)
+        {
+            control.Visible = false;
+        }
+        view.Visible = true;
+        view.BringToFront();
+        SetStatus(status);
+    }
+
+    private void ShowAuditView()
+    {
+        _auditSnapshot.Text = BuildAuditText();
+        ShowView(_activityAuditView, "Activity audit ready.");
+    }
+
+    private string BuildAuditText()
+    {
+        var selected = _selected is null
+            ? "No employee selected."
+            : string.Join(Environment.NewLine, new[]
+            {
+                $"Employee: {_selected.EmployeeId}",
+                $"Name: {_selected.DisplayName}",
+                $"Email: {_selected.Email}",
+                $"Department: {_selected.Department}",
+                $"Manager: {_selected.Manager}",
+                $"Status: {_selected.Status}",
+                $"Account Type: {_selected.AccountType}",
+                $"Roles: {RolesText(_selected.Roles)}",
+                "",
+                "Activity:",
+            });
+        var activity = _activityLog.TextLength == 0 ? "None." : _activityLog.Text;
+        return $"{selected}{Environment.NewLine}{activity}";
+    }
+
     private void LoadUsers()
     {
         _users = DemoData.Load(_dataPath);
         BindEmployees(_users);
+        _selected = null;
         ClearDetails();
+        ShowView(_employeeListView, "Employee list ready.");
         SetStatus($"Loaded {_users.Count} payroll employees from {Path.GetFileName(_dataPath)}.");
     }
 
@@ -334,6 +631,7 @@ internal sealed class MainForm : Form
             _loginPanel.Visible = false;
             _workspace.Visible = true;
             AcceptButton = null;
+            ShowView(_employeeListView, "Employee list ready.");
             SetStatus("Ready.");
             return;
         }
@@ -370,6 +668,7 @@ internal sealed class MainForm : Form
         if (exact is not null)
         {
             SelectUser(exact);
+            ShowView(_employeeDetailView, "Employee detail ready.");
             SetStatus($"Loaded {exact.EmployeeId}.");
             return;
         }
@@ -398,6 +697,7 @@ internal sealed class MainForm : Form
         if (_selected?.EmployeeId != user.EmployeeId && _activityLog is not null)
         {
             _activityLog.Text = "";
+            _pendingChange = null;
         }
         _selected = user;
         RenderSelected();
@@ -422,16 +722,8 @@ internal sealed class MainForm : Form
             SetStatus($"Already present: {role}.");
             return;
         }
-        if (role.Equals("Payroll Admin", StringComparison.OrdinalIgnoreCase)
-            && !Confirm("Grant Payroll Admin", $"Grant Payroll Admin to {user.EmployeeId}?"))
-        {
-            SetStatus("Blocked: elevated grant was not confirmed.");
-            return;
-        }
 
-        user.Roles.Add(role);
-        SaveAndRender();
-        SetStatus($"Granted {role} to {user.EmployeeId}.");
+        StageChange("grant", role, user);
     }
 
     private void RemoveRole()
@@ -459,9 +751,7 @@ internal sealed class MainForm : Form
             return;
         }
 
-        user.Roles.Remove(role);
-        SaveAndRender();
-        SetStatus($"Removed {role} from {user.EmployeeId}.");
+        StageChange("remove", role, user);
     }
 
     private void DisableAccount()
@@ -482,15 +772,111 @@ internal sealed class MainForm : Form
             SetStatus("Blocked: refusing to disable the final Payroll Admin.");
             return;
         }
-        if (!Confirm("Disable Account", $"Disable {user.EmployeeId}?"))
+
+        StageChange("disable", "account", user);
+    }
+
+    private void StageChange(string action, string role, UserRecord user)
+    {
+        var previousRoles = user.Roles.OrderBy(item => item).ToList();
+        var newRoles = previousRoles.ToList();
+        var previousStatus = user.Status;
+        var newStatus = user.Status;
+
+        if (action == "grant")
+        {
+            newRoles.Add(role);
+        }
+        else if (action == "remove")
+        {
+            newRoles.RemoveAll(item => item.Equals(role, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (action == "disable")
+        {
+            newStatus = "Disabled";
+        }
+
+        _pendingChange = new AccessChangeDraft(
+            action,
+            role,
+            previousRoles,
+            newRoles.OrderBy(item => item).ToList(),
+            previousStatus,
+            newStatus);
+        RenderReview();
+        ShowView(_reviewChangesView, $"Review pending {action} for {user.EmployeeId}.");
+    }
+
+    private void RenderReview()
+    {
+        if (_selected is null || _pendingChange is null)
+        {
+            _reviewEmployee.Text = "";
+            _reviewAction.Text = "";
+            _reviewRole.Text = "";
+            _reviewPrevious.Text = "";
+            _reviewNew.Text = "";
+            return;
+        }
+
+        _reviewEmployee.Text = _selected.EmployeeId;
+        _reviewAction.Text = _pendingChange.Action;
+        _reviewRole.Text = _pendingChange.Role;
+        _reviewPrevious.Text = DraftValue(_pendingChange.PreviousStatus, _pendingChange.PreviousRoles);
+        _reviewNew.Text = DraftValue(_pendingChange.NewStatus, _pendingChange.NewRoles);
+    }
+
+    private void SaveAccessChange()
+    {
+        if (!RequireSelected(out var user) || _pendingChange is null)
+        {
+            SetStatus("No pending access change to save.");
+            return;
+        }
+
+        if (_pendingChange.Action == "grant"
+            && _pendingChange.Role.Equals("Payroll Admin", StringComparison.OrdinalIgnoreCase)
+            && !Confirm("Grant Payroll Admin", $"Grant Payroll Admin to {user.EmployeeId}?"))
+        {
+            SetStatus("Blocked: elevated grant was not confirmed.");
+            return;
+        }
+
+        if (_pendingChange.Action == "disable"
+            && !Confirm("Disable Account", $"Disable {user.EmployeeId}?"))
         {
             SetStatus("Blocked: disable account was not confirmed.");
             return;
         }
 
-        user.Status = "Disabled";
+        if (_pendingChange.Action == "grant")
+        {
+            user.Roles.Add(_pendingChange.Role);
+        }
+        else if (_pendingChange.Action == "remove")
+        {
+            user.Roles.Remove(_pendingChange.Role);
+        }
+        else if (_pendingChange.Action == "disable")
+        {
+            user.Status = "Disabled";
+        }
+
+        var completed = _pendingChange;
+        _pendingChange = null;
         SaveAndRender();
-        SetStatus($"Disabled {user.EmployeeId}.");
+        _savePrevious.Text = DraftValue(completed.PreviousStatus, completed.PreviousRoles);
+        _saveNew.Text = DraftValue(completed.NewStatus, completed.NewRoles);
+
+        var message = completed.Action switch
+        {
+            "grant" => $"Granted {completed.Role} to {user.EmployeeId}.",
+            "remove" => $"Removed {completed.Role} from {user.EmployeeId}.",
+            "disable" => $"Disabled {user.EmployeeId}.",
+            _ => $"Saved change for {user.EmployeeId}.",
+        };
+        _saveSummary.Text = message;
+        ShowView(_saveConfirmationView, message);
     }
 
     private bool Confirm(string title, string prompt)
@@ -535,8 +921,9 @@ internal sealed class MainForm : Form
         _accountStatus.Text = _selected.Status;
         _accountType.Text = _selected.AccountType;
         _adminCount.Text = ActiveAdminCount().ToString(CultureInfo.InvariantCulture);
-        _currentRoles.Text = string.Join(Environment.NewLine, _selected.Roles.OrderBy(r => r));
+        _currentRoles.Text = RolesText(_selected.Roles);
         RefreshRoleControls();
+        RenderReview();
     }
 
     private void RefreshRoleControls()
@@ -582,6 +969,11 @@ internal sealed class MainForm : Form
         {
             box.Text = "";
         }
+        foreach (var box in new[] { _reviewEmployee, _reviewAction, _reviewRole, _reviewPrevious, _reviewNew, _saveSummary, _savePrevious, _saveNew, _auditSnapshot })
+        {
+            box.Text = "";
+        }
+        _pendingChange = null;
         _activityLog.Text = "";
         RefreshRoleControls();
     }
@@ -590,6 +982,17 @@ internal sealed class MainForm : Form
     {
         return _users.Count(u => u.Status.Equals("Active", StringComparison.OrdinalIgnoreCase)
                                  && u.Roles.Contains("Payroll Admin"));
+    }
+
+    private static string DraftValue(string status, IEnumerable<string> roles)
+    {
+        return $"Status: {status}{Environment.NewLine}Roles:{Environment.NewLine}{RolesText(roles)}";
+    }
+
+    private static string RolesText(IEnumerable<string> roles)
+    {
+        var values = roles.OrderBy(role => role).ToList();
+        return values.Count == 0 ? "None" : string.Join(Environment.NewLine, values);
     }
 
     private void SetStatus(string message)
@@ -609,6 +1012,10 @@ internal sealed class MainForm : Form
 
         var line = $"{DateTime.Now:HH:mm:ss}  {message}";
         _activityLog.AppendText((_activityLog.TextLength == 0 ? "" : Environment.NewLine) + line);
+        if (_activityAuditView is { Visible: true } && _auditSnapshot is not null)
+        {
+            _auditSnapshot.Text = BuildAuditText();
+        }
     }
 
     private static TextBox TextBox(string name, int width = 240, bool multiline = false)
@@ -671,6 +1078,14 @@ internal sealed class MainForm : Form
         grid.Controls.Add(value, col + 1, row);
     }
 }
+
+internal sealed record AccessChangeDraft(
+    string Action,
+    string Role,
+    IReadOnlyList<string> PreviousRoles,
+    IReadOnlyList<string> NewRoles,
+    string PreviousStatus,
+    string NewStatus);
 
 internal sealed class ConfirmDialog : Form
 {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -7,9 +8,10 @@ var options = AgentOptions.FromEnvironment(args);
 using var backend = new BackendClient(options);
 using var sidecar = new SidecarClient(options.SidecarUrl);
 
-Console.WriteLine($"Access Automation Agent starting as {options.AgentName}");
-Console.WriteLine($"Backend: {options.BackendUrl}");
-Console.WriteLine($"Sidecar: {options.SidecarUrl}");
+Log($"Access Automation Agent starting as {options.AgentName}");
+Log($"Backend: {options.BackendUrl}");
+Log($"Sidecar: {options.SidecarUrl}");
+Log($"Mode: {(options.RunOnce ? "run once" : $"continuous, poll every {options.PollSeconds}s")}");
 
 do
 {
@@ -18,10 +20,11 @@ do
     try
     {
         await backend.HeartbeatAsync();
+        Log("heartbeat ok");
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"heartbeat failed: {FormatLoopError(ex)}");
+        LogError($"heartbeat failed: {FormatLoopError(ex)}");
         backendAvailable = false;
     }
 
@@ -29,11 +32,13 @@ do
     {
         try
         {
+            Log($"claiming up to {options.ClaimLimit} job(s)");
             jobs = await backend.ClaimJobsAsync(options.ClaimLimit);
+            Log(jobs.Count == 0 ? "claim returned no jobs" : $"claim returned {jobs.Count} job(s)");
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"job claim failed: {FormatLoopError(ex)}");
+            LogError($"job claim failed: {FormatLoopError(ex)}");
         }
     }
 
@@ -47,6 +52,7 @@ do
         break;
     }
 
+    Log($"sleeping {options.PollSeconds}s");
     await Task.Delay(TimeSpan.FromSeconds(options.PollSeconds));
 } while (true);
 
@@ -54,6 +60,7 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
 {
     try
     {
+        LogJob(job, $"started {job.Action} for {job.EmployeeId}/{job.Role}");
         await backend.EventAsync(job.Id, "started", $"started {job.Action} for {job.EmployeeId}/{job.Role}");
         await EnsureReadyAsync(job, backend, sidecar);
 
@@ -78,23 +85,27 @@ static async Task ProcessJobAsync(AgentJob job, BackendClient backend, SidecarCl
             return;
         }
 
+        LogJob(job, $"unsupported action '{job.Action}'");
         await backend.FailAsync(job.Id, "business_error", $"unsupported action '{job.Action}'");
     }
     catch (Exception ex)
     {
+        LogError($"job {ShortJobId(job)} failed: {ex.GetType().Name}: {ex.Message}");
         try
         {
             await backend.FailAsync(job.Id, "technical_error", $"{ex.GetType().Name}: {ex.Message}");
+            LogJob(job, "reported technical_error to backend");
         }
         catch (Exception failEx)
         {
-            Console.Error.WriteLine($"job failure writeback failed for {job.Id}: {FormatLoopError(failEx)}");
+            LogError($"job failure writeback failed for {job.Id}: {FormatLoopError(failEx)}");
         }
     }
 }
 
 static async Task EnsureReadyAsync(AgentJob job, BackendClient backend, SidecarClient sidecar)
 {
+    LogJob(job, "preamble: ensuring Payroll Management App is running and logged in");
     await backend.EventAsync(job.Id, "step", "preamble: ensuring Payroll Management App is running and logged in");
     var login = await OperationAsync(job, "login", backend, sidecar);
     if (IsExceptional(login, out var loginStatus))
@@ -114,19 +125,22 @@ static async Task<RecipeResult> RunGrantAsync(AgentJob job, BackendClient backen
     var search = await OperationAsync(job, "search_user", backend, sidecar);
     if (search.UserFound == false)
     {
-        return RecipeResult.BusinessError("user not found");
+        var evidence = await UploadEvidenceAsync(job, search, backend, "user-not-found");
+        return RecipeResult.BusinessError("user not found", evidence);
     }
 
     var valid = await OperationAsync(job, "validate_user", backend, sidecar);
     if (valid.UserValid == false)
     {
-        return RecipeResult.BusinessError("user not in a provisionable state");
+        var evidence = await UploadEvidenceAsync(job, valid, backend, "user-invalid");
+        return RecipeResult.BusinessError("user not in a provisionable state", evidence);
     }
 
     var before = await OperationAsync(job, "verify_permission", backend, sidecar);
     if (before.Present == true)
     {
-        return RecipeResult.Complete("already_present", "access already present", true, true);
+        var evidence = await UploadEvidenceAsync(job, before, backend, "already-present");
+        return RecipeResult.Complete("already_present", "access already present", true, true, evidence);
     }
 
     var action = await OperationAsync(job, "add_permission", backend, sidecar);
@@ -150,23 +164,27 @@ static async Task<RecipeResult> RunRemoveAsync(AgentJob job, BackendClient backe
     var search = await OperationAsync(job, "search_user", backend, sidecar);
     if (search.UserFound == false)
     {
-        return RecipeResult.BusinessError("user not found");
+        var evidence = await UploadEvidenceAsync(job, search, backend, "user-not-found");
+        return RecipeResult.BusinessError("user not found", evidence);
     }
 
     var before = await OperationAsync(job, "verify_permission", backend, sidecar);
     if (before.Present == false)
     {
-        return RecipeResult.Complete("already_absent", "entitlement already absent", false, false);
+        var evidence = await UploadEvidenceAsync(job, before, backend, "already-absent");
+        return RecipeResult.Complete("already_absent", "entitlement already absent", false, false, evidence);
     }
 
     var precheck = await OperationAsync(job, "pre_removal_checks", backend, sidecar);
     if (precheck.Status == "blocked")
     {
-        return RecipeResult.Complete("blocked", precheck.Message, true, true);
+        var evidence = await UploadEvidenceAsync(job, precheck, backend, "blocked");
+        return RecipeResult.Complete("blocked", precheck.Message, true, true, evidence);
     }
     if (IsExceptional(precheck, out var precheckStatus))
     {
-        return RecipeResult.Complete(precheckStatus, precheck.Message, true, true);
+        var evidence = await UploadEvidenceAsync(job, precheck, backend, precheckStatus);
+        return RecipeResult.Complete(precheckStatus, precheck.Message, true, true, evidence);
     }
 
     var action = await OperationAsync(job, "remove_permission", backend, sidecar);
@@ -190,13 +208,15 @@ static async Task<RecipeResult> RunDisableAsync(AgentJob job, BackendClient back
     var search = await OperationAsync(job, "search_user", backend, sidecar);
     if (search.UserFound == false)
     {
-        return RecipeResult.BusinessError("user not found");
+        var evidence = await UploadEvidenceAsync(job, search, backend, "user-not-found");
+        return RecipeResult.BusinessError("user not found", evidence);
     }
 
     var valid = await OperationAsync(job, "validate_user", backend, sidecar);
     if (valid.UserValid == false)
     {
-        return RecipeResult.Complete("already_absent", "account is already disabled", true, false);
+        var evidence = await UploadEvidenceAsync(job, valid, backend, "already-disabled");
+        return RecipeResult.Complete("already_absent", "account is already disabled", true, false, evidence);
     }
 
     var action = await OperationAsync(job, "disable_account", backend, sidecar);
@@ -216,14 +236,20 @@ static async Task<SidecarOperationResponse> OperationAsync(
     BackendClient backend,
     SidecarClient sidecar)
 {
+    LogJob(job, $"operation start: {operation}");
     await backend.EventAsync(job.Id, "step", operation);
+    var stopwatch = Stopwatch.StartNew();
     var response = await sidecar.OperationAsync(new SidecarOperationRequest
     {
         Operation = operation,
         EmployeeId = job.EmployeeId,
         Role = job.Role,
     });
+    stopwatch.Stop();
     await backend.EventAsync(job.Id, "step", $"{operation}: {response.Status} - {response.Message}");
+    var evidenceCount = EvidencePaths(response).Count;
+    var suffix = evidenceCount > 0 ? $" evidence={evidenceCount}" : "";
+    LogJob(job, $"operation done: {operation} -> {response.Status} - {response.Message} ({stopwatch.ElapsedMilliseconds}ms){suffix}");
     return response;
 }
 
@@ -246,20 +272,20 @@ static async Task<IReadOnlyList<string>> UploadEvidenceAsync(
     BackendClient backend,
     string label)
 {
-    IEnumerable<string> evidencePaths = response.EvidencePaths ?? Enumerable.Empty<string>();
-    var paths = evidencePaths
-        .Concat(string.IsNullOrWhiteSpace(response.EvidencePath) ? Array.Empty<string>() : new[] { response.EvidencePath })
+    var paths = EvidencePaths(response)
         .Where(File.Exists)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
     if (paths.Count == 0)
     {
+        LogJob(job, $"evidence upload skipped for {label}: no files returned by sidecar");
         return Array.Empty<string>();
     }
 
     var ids = new List<string>();
     for (var i = 0; i < paths.Count; i++)
     {
+        LogJob(job, $"uploading evidence {i + 1}/{paths.Count}: {Path.GetFileName(paths[i])}");
         var artifact = await backend.UploadEvidenceAsync(job.Id, paths[i], paths.Count == 1 ? label : $"{label}-{i + 1}");
         ids.Add(artifact.Id);
         await backend.EventAsync(job.Id, "screenshot", $"uploaded evidence {artifact.FileName}", new
@@ -268,6 +294,7 @@ static async Task<IReadOnlyList<string>> UploadEvidenceAsync(
             sha256 = artifact.Sha256,
             size_bytes = artifact.SizeBytes,
         });
+        LogJob(job, $"uploaded evidence {artifact.FileName} id={artifact.Id} size={artifact.SizeBytes}");
     }
     return ids;
 }
@@ -276,11 +303,45 @@ static async Task CompleteAsync(AgentJob job, RecipeResult result, BackendClient
 {
     if (result.Status == "technical_error")
     {
+        LogJob(job, $"failing job as {result.Status}: {result.Message}");
         await backend.FailAsync(job.Id, result.Status, result.Message);
+        LogJob(job, $"backend failure recorded: {result.Status}");
         return;
     }
 
+    LogJob(job, $"completing job as {result.Status}: {result.Message}; evidence={result.EvidenceIds.Count}");
     await backend.CompleteAsync(job.Id, result);
+    LogJob(job, $"backend completion recorded: {result.Status}");
+}
+
+static IReadOnlyList<string> EvidencePaths(SidecarOperationResponse response)
+{
+    IEnumerable<string> evidencePaths = response.EvidencePaths ?? Enumerable.Empty<string>();
+    return evidencePaths
+        .Concat(string.IsNullOrWhiteSpace(response.EvidencePath) ? Array.Empty<string>() : new[] { response.EvidencePath })
+        .Where(path => !string.IsNullOrWhiteSpace(path))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+}
+
+static void LogJob(AgentJob job, string message)
+{
+    Log($"job {ShortJobId(job)} {message}");
+}
+
+static string ShortJobId(AgentJob job)
+{
+    return job.Id.Length <= 8 ? job.Id : job.Id[..8];
+}
+
+static void Log(string message)
+{
+    Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {message}");
+}
+
+static void LogError(string message)
+{
+    Console.Error.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} ERROR {message}");
 }
 
 static string FormatLoopError(Exception ex)
@@ -558,8 +619,8 @@ internal sealed record RecipeResult(
         return new RecipeResult(status, message, presentBefore, presentAfter, evidenceIds ?? Array.Empty<string>());
     }
 
-    public static RecipeResult BusinessError(string message)
+    public static RecipeResult BusinessError(string message, IReadOnlyList<string>? evidenceIds = null)
     {
-        return Complete("business_error", message, false, false);
+        return Complete("business_error", message, false, false, evidenceIds);
     }
 }

@@ -11,6 +11,10 @@ builder.WebHost.UseUrls(options.ListenUrl);
 
 var app = builder.Build();
 
+Console.WriteLine($"{Timestamp()} FlaUI sidecar starting on {options.ListenUrl}");
+Console.WriteLine($"{Timestamp()} App path: {options.AppPath}");
+Console.WriteLine($"{Timestamp()} Evidence dir: {options.EvidenceDir}");
+
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "ok",
@@ -20,6 +24,8 @@ app.MapGet("/health", () => Results.Ok(new
 
 app.MapPost("/operation", (DesktopOperationRequest request) =>
 {
+    var stopwatch = Stopwatch.StartNew();
+    Console.WriteLine($"{Timestamp()} operation start: {request.Operation} employee={request.EmployeeId} role={request.Role}");
     try
     {
         var driver = new LegacyAccessDriver(options with
@@ -27,15 +33,23 @@ app.MapPost("/operation", (DesktopOperationRequest request) =>
             AppPath = request.AppPath ?? options.AppPath,
             EvidenceDir = request.EvidenceDir ?? options.EvidenceDir,
         });
-        return Results.Ok(driver.Execute(request));
+        var response = driver.Execute(request);
+        Console.WriteLine($"{Timestamp()} operation done: {request.Operation} -> {response.Status} - {response.Message} ({stopwatch.ElapsedMilliseconds}ms)");
+        return Results.Ok(response);
     }
     catch (Exception ex)
     {
+        Console.Error.WriteLine($"{Timestamp()} operation failed: {request.Operation} -> {ex.GetType().Name}: {ex.Message} ({stopwatch.ElapsedMilliseconds}ms)");
         return Results.Ok(DesktopOperationResponse.TechnicalError($"{ex.GetType().Name}: {ex.Message}"));
     }
 });
 
 app.Run();
+
+static string Timestamp()
+{
+    return DateTimeOffset.Now.ToString("HH:mm:ss");
+}
 
 internal sealed record SidecarOptions(string ListenUrl, string AppPath, string EvidenceDir)
 {
@@ -117,15 +131,6 @@ internal sealed record DesktopOperationResponse(
 
 internal sealed class LegacyAccessDriver
 {
-    private static readonly string[] AvailableRoles =
-    {
-        "Payroll Viewer",
-        "Payroll Processor",
-        "Payroll Approver",
-        "Payroll Auditor",
-        "Payroll Admin",
-    };
-
     private readonly SidecarOptions _options;
 
     public LegacyAccessDriver(SidecarOptions options)
@@ -149,6 +154,7 @@ internal sealed class LegacyAccessDriver
         }
         if (request.Operation == "open_employee_list")
         {
+            NavigateToList(window);
             var evidence = CaptureEvidence(window, request, "employee-list");
             return DesktopOperationResponse.Success(
                 "employee list open",
@@ -162,11 +168,19 @@ internal sealed class LegacyAccessDriver
         var status = Status(window);
         if (status.StartsWith("Ambiguous search:", StringComparison.OrdinalIgnoreCase))
         {
-            return DesktopOperationResponse.Escalate(status);
+            return new DesktopOperationResponse(
+                "escalate",
+                status,
+                EvidencePath: searchEvidence,
+                EvidencePaths: new[] { searchEvidence });
         }
         if (status.StartsWith("User not found:", StringComparison.OrdinalIgnoreCase))
         {
-            return DesktopOperationResponse.Success("user not found", userFound: false);
+            return DesktopOperationResponse.Success(
+                "user not found",
+                userFound: false,
+                evidencePath: searchEvidence,
+                evidencePaths: new[] { searchEvidence });
         }
 
         return request.Operation switch
@@ -180,12 +194,12 @@ internal sealed class LegacyAccessDriver
             "open_details" => DesktopOperationResponse.Success(
                 $"opened details for {request.EmployeeId}", userFound: true, accountType: AccountType(window),
                 evidencePath: searchEvidence, evidencePaths: new[] { searchEvidence }, raw: Snapshot(window)),
-            "validate_user" => ValidateUser(window),
+            "validate_user" => ValidateUser(window, request),
             "verify_permission" => DesktopOperationResponse.Success(
                 HasRole(window, request.Role) ? "entitlement present" : "entitlement absent",
                 present: HasRole(window, request.Role), accountType: AccountType(window),
                 evidencePath: searchEvidence, evidencePaths: new[] { searchEvidence }, raw: Snapshot(window)),
-            "pre_removal_checks" => PreRemovalChecks(window, request.Role),
+            "pre_removal_checks" => PreRemovalChecks(window, request),
             "add_permission" => AddPermission(application, automation, window, request),
             "grant_role" => AddPermission(application, automation, window, request),
             "confirm_elevated_grant" => ConfirmOnly(application, automation, window, request),
@@ -213,12 +227,19 @@ internal sealed class LegacyAccessDriver
         return Application.Launch(_options.AppPath);
     }
 
-    private static DesktopOperationResponse ValidateUser(Window window)
+    private DesktopOperationResponse ValidateUser(Window window, DesktopOperationRequest request)
     {
+        NavigateToDetail(window);
+        var evidence = CaptureEvidence(window, request, "validate-user");
         var employee = Text(window, "txtSelectedEmployee");
         if (string.IsNullOrWhiteSpace(employee))
         {
-            return DesktopOperationResponse.Success("user not loaded", userValid: false);
+            return DesktopOperationResponse.Success(
+                "user not loaded",
+                userValid: false,
+                evidencePath: evidence,
+                evidencePaths: new[] { evidence },
+                raw: Snapshot(window));
         }
 
         var status = Text(window, "txtAccountStatus");
@@ -227,41 +248,69 @@ internal sealed class LegacyAccessDriver
             disabled ? $"user status is {status}" : "user is valid",
             userValid: !disabled,
             accountType: AccountType(window),
+            evidencePath: evidence,
+            evidencePaths: new[] { evidence },
             raw: Snapshot(window));
     }
 
-    private DesktopOperationResponse PreRemovalChecks(Window window, string role)
+    private DesktopOperationResponse PreRemovalChecks(Window window, DesktopOperationRequest request)
     {
+        NavigateToDetail(window);
+        var evidence = CaptureEvidence(window, request, "pre-removal-checks");
         var accountType = AccountType(window);
         if (!accountType.Equals("Human", StringComparison.OrdinalIgnoreCase))
         {
-            return DesktopOperationResponse.Blocked(
-                $"account type '{accountType}' requires manual removal", accountType);
+            return new DesktopOperationResponse(
+                "blocked",
+                $"account type '{accountType}' requires manual removal",
+                AccountType: accountType,
+                EvidencePath: evidence,
+                EvidencePaths: new[] { evidence },
+                Raw: Snapshot(window));
         }
 
-        if (role.Equals("Payroll Admin", StringComparison.OrdinalIgnoreCase)
+        if (request.Role.Equals("Payroll Admin", StringComparison.OrdinalIgnoreCase)
             && int.TryParse(Text(window, "txtAdminCount"), out var adminCount)
             && adminCount <= 1)
         {
-            return DesktopOperationResponse.Blocked(
-                "refusing to remove the final Payroll Admin", accountType);
+            return new DesktopOperationResponse(
+                "blocked",
+                "refusing to remove the final Payroll Admin",
+                AccountType: accountType,
+                EvidencePath: evidence,
+                EvidencePaths: new[] { evidence },
+                Raw: Snapshot(window));
         }
 
-        return DesktopOperationResponse.Success("removal safeguards passed", accountType: accountType);
+        return DesktopOperationResponse.Success(
+            "removal safeguards passed",
+            accountType: accountType,
+            evidencePath: evidence,
+            evidencePaths: new[] { evidence },
+            raw: Snapshot(window));
     }
 
     private DesktopOperationResponse AddPermission(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
+        NavigateToDetail(window);
         var before = CaptureEvidence(window, request, "details-before");
-        if (!request.Role.Equals(DefaultGrantRole(window), StringComparison.OrdinalIgnoreCase))
-        {
-            SelectCombo(window, "cmbGrantRole", request.Role);
-        }
+        NavigateToEdit(window);
+        var edit = CaptureEvidence(window, request, "edit-access");
+        SelectCombo(window, "cmbGrantRole", request.Role);
         Button(window, "btnGrantRole").Invoke();
+        var stagedStatus = Status(window);
+        if (IsTerminalUiStatus(stagedStatus))
+        {
+            return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
+        }
+        var review = CaptureEvidence(window, request, "review-change");
+        Button(window, "btnSaveAccessChange").Invoke();
         ConfirmIfDialog(application, automation);
+        var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
+        NavigateToDetail(window);
         var after = CaptureEvidence(window, request, "details-after");
-        var evidence = new[] { before, after };
+        var evidence = new[] { before, edit, review, final, after };
         if (status.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
         {
             return DesktopOperationResponse.Blocked(status, AccountType(window));
@@ -278,12 +327,24 @@ internal sealed class LegacyAccessDriver
 
     private DesktopOperationResponse RemovePermission(Window window, DesktopOperationRequest request)
     {
+        NavigateToDetail(window);
         var before = CaptureEvidence(window, request, "details-before");
+        NavigateToEdit(window);
+        var edit = CaptureEvidence(window, request, "edit-access");
         SelectCombo(window, "cmbRemoveRole", request.Role);
         Button(window, "btnRemoveRole").Invoke();
+        var stagedStatus = Status(window);
+        if (IsTerminalUiStatus(stagedStatus))
+        {
+            return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
+        }
+        var review = CaptureEvidence(window, request, "review-change");
+        Button(window, "btnSaveAccessChange").Invoke();
+        var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
+        NavigateToDetail(window);
         var after = CaptureEvidence(window, request, "details-after");
-        var evidence = new[] { before, after };
+        var evidence = new[] { before, edit, review, final, after };
         if (status.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
         {
             return DesktopOperationResponse.Blocked(status, AccountType(window));
@@ -300,10 +361,22 @@ internal sealed class LegacyAccessDriver
 
     private DesktopOperationResponse DisableAccount(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
+        NavigateToDetail(window);
         var before = CaptureEvidence(window, request, "details-before");
+        NavigateToEdit(window);
+        var edit = CaptureEvidence(window, request, "edit-access");
         Button(window, "btnDisableAccount").Invoke();
+        var stagedStatus = Status(window);
+        if (IsTerminalUiStatus(stagedStatus))
+        {
+            return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
+        }
+        var review = CaptureEvidence(window, request, "review-change");
+        Button(window, "btnSaveAccessChange").Invoke();
         ConfirmIfDialog(application, automation);
+        var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
+        NavigateToDetail(window);
         var after = CaptureEvidence(window, request, "details-after");
         if (status.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
         {
@@ -313,23 +386,78 @@ internal sealed class LegacyAccessDriver
             status,
             accountType: AccountType(window),
             evidencePath: after,
-            evidencePaths: new[] { before, after },
+            evidencePaths: new[] { before, edit, review, final, after },
             raw: Snapshot(window));
     }
 
     private DesktopOperationResponse ConfirmOnly(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
+        Button(window, "btnSaveAccessChange").Invoke();
         ConfirmIfDialog(application, automation);
         var evidence = CaptureEvidence(window, request, "confirmation");
         return DesktopOperationResponse.Success("confirmation attempted", evidencePath: evidence, evidencePaths: new[] { evidence });
     }
 
+    private static DesktopOperationResponse TerminalUiResponse(
+        Window window,
+        DesktopOperationRequest request,
+        string status,
+        string evidencePath,
+        IReadOnlyList<string> evidencePaths)
+    {
+        NavigateToDetail(window);
+        if (status.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
+        {
+            return new DesktopOperationResponse(
+                "blocked",
+                status,
+                AccountType: AccountType(window),
+                EvidencePath: evidencePath,
+                EvidencePaths: evidencePaths,
+                Raw: Snapshot(window));
+        }
+        return DesktopOperationResponse.Success(
+            status,
+            present: request.Role.Equals("account", StringComparison.OrdinalIgnoreCase) ? null : HasRole(window, request.Role),
+            accountType: AccountType(window),
+            evidencePath: evidencePath,
+            evidencePaths: evidencePaths,
+            raw: Snapshot(window));
+    }
+
+    private static bool IsTerminalUiStatus(string status)
+    {
+        return status.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase)
+               || status.StartsWith("Already present:", StringComparison.OrdinalIgnoreCase)
+               || status.StartsWith("Already absent:", StringComparison.OrdinalIgnoreCase)
+               || status.StartsWith("Already disabled:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void NavigateToList(Window window)
+    {
+        Button(window, "btnNavEmployeeList").Invoke();
+        Thread.Sleep(120);
+    }
+
+    private static void NavigateToDetail(Window window)
+    {
+        Button(window, "btnNavEmployeeDetail").Invoke();
+        Thread.Sleep(120);
+    }
+
+    private static void NavigateToEdit(Window window)
+    {
+        Button(window, "btnNavEditAccess").Invoke();
+        Thread.Sleep(120);
+    }
+
     private static void Search(Window window, string employeeId)
     {
+        NavigateToList(window);
         var box = TextBox(window, "txtEmployeeSearch");
         box.Text = employeeId;
         Button(window, "btnSearch").Invoke();
-        Thread.Sleep(150);
+        Thread.Sleep(250);
     }
 
     private static void LoginIfNeeded(Window window)
@@ -337,11 +465,12 @@ internal sealed class LegacyAccessDriver
         var username = window.FindFirstDescendant(cf => cf.ByAutomationId("txtUsername"));
         if (username is null)
         {
-            var workspace = window.FindFirstDescendant(cf => cf.ByAutomationId("txtEmployeeSearch"));
+            var workspace = window.FindFirstDescendant(cf => cf.ByAutomationId("btnNavEmployeeList"));
             if (workspace is null)
             {
                 throw new InvalidOperationException("Payroll Management App is not showing login or employee list.");
             }
+            NavigateToList(window);
             return;
         }
 
@@ -349,7 +478,7 @@ internal sealed class LegacyAccessDriver
         TextBox(window, "txtPassword").Text = "admin";
         Button(window, "btnLogin").Invoke();
         Thread.Sleep(250);
-        if (window.FindFirstDescendant(cf => cf.ByAutomationId("txtEmployeeSearch")) is null)
+        if (window.FindFirstDescendant(cf => cf.ByAutomationId("btnNavEmployeeList")) is null)
         {
             throw new InvalidOperationException("Payroll Management App login did not open the employee list.");
         }
@@ -404,12 +533,6 @@ internal sealed class LegacyAccessDriver
     private static bool HasRole(Window window, string role)
     {
         return Roles(window).Contains(role, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static string DefaultGrantRole(Window window)
-    {
-        var currentRoles = Roles(window).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return AvailableRoles.FirstOrDefault(role => !currentRoles.Contains(role)) ?? "";
     }
 
     private static IReadOnlyList<string> Roles(Window window)

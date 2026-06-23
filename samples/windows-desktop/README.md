@@ -20,6 +20,21 @@ powershell -ExecutionPolicy Bypass -File Z:\access-automation-platform\scripts\w
 
 Login: `admin / admin`.
 
+The app is intentionally split into operator-style views:
+
+- login
+- employee list
+- employee detail
+- edit access
+- review changes
+- save confirmation
+- activity / audit
+
+The sidecar drives that same visible workflow. For successful access changes it
+captures detail, edit, review, save confirmation, and final detail screenshots.
+Idempotent, blocked, and business-error outcomes also return best-effort screen
+evidence when the UI is reachable.
+
 If you only want to inspect the app by hand, you can still run it directly:
 
 ```powershell

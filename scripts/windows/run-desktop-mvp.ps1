@@ -114,6 +114,8 @@ $localPayrollRuntimeCsv = Join-Path $localAdminDir "payroll-users.csv"
 Write-Host "Share root: $ShareRoot"
 Write-Host "Backend URL: $BackendUrl"
 Write-Host "Evidence dir: $evidenceDir"
+Write-Host "Sidecar stdout log: $sidecarStdoutLog"
+Write-Host "Sidecar stderr log: $sidecarStderrLog"
 
 New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
 
@@ -214,4 +216,5 @@ if (-not $Continuous) {
 }
 
 Write-Host "Starting Windows agent..."
+Write-Host "Windows agent terminal will stream heartbeat, claim, recipe step, evidence upload, and completion logs."
 & $agentExe @agentArgs
