@@ -116,12 +116,16 @@ async function runChecks() {
   await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
   await send("Page.enable");
   await send("Runtime.enable");
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await setViewport({ width: 1440, height: 1000, mobile: false });
+
+  async function setViewport({ width, height, mobile }) {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+    });
+  }
 
   async function evaluate(expression, awaitPromise = false) {
     const result = await send("Runtime.evaluate", {
@@ -480,6 +484,65 @@ async function runChecks() {
   assert(!botsState.body.includes("win11-qemu-desktop-01"), "old sidecar/agent row should not appear as a bot");
   assertBoundedScrollPanel(botsState.botsScroll, "Bots");
 
+  await setViewport({ width: 390, height: 844, mobile: true });
+  await navigate();
+  await clickByText("ServiceNow");
+  await waitForText("ServiceNow Queue");
+  const mobileServiceNowState = await evaluate(`(() => {
+    const scrollState = (selector) => {
+      const element = document.querySelector(selector);
+      const style = element ? getComputedStyle(element) : null;
+      return {
+        exists: Boolean(element),
+        overflowY: style?.overflowY || "",
+        maxHeight: style?.maxHeight || "",
+      };
+    };
+    return {
+      selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+      queueScroll: scrollState('[data-testid="servicenow-queue-scroll"]'),
+      layout: {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+      },
+    };
+  })()`);
+  const mobileServiceNowScreenshot = await screenshot("aap-ui-mobile-servicenow.png");
+  assert(mobileServiceNowState.selectedTab === "ServiceNow", "Mobile ServiceNow tab should be selected");
+  assertBoundedScrollPanel(mobileServiceNowState.queueScroll, "Mobile ServiceNow Queue");
+  assertNoDocumentHorizontalOverflow(mobileServiceNowState.layout, "Mobile ServiceNow");
+
+  let mobileFlowTraceScreenshot = null;
+  if (latestTicket && latestTrace) {
+    await clickByText("Flow Trace");
+    await waitForText("Request Journey");
+    const mobileFlowTraceState = await evaluate(`(() => {
+      const scrollState = (selector) => {
+        const element = document.querySelector(selector);
+        const style = element ? getComputedStyle(element) : null;
+        return {
+          exists: Boolean(element),
+          overflowY: style?.overflowY || "",
+          maxHeight: style?.maxHeight || "",
+        };
+      };
+      return {
+        selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() || "",
+        timelineRows: document.querySelectorAll('[data-testid="flow-trace-timeline-row"]').length,
+        requestJourneyScroll: scrollState('[data-testid="flow-trace-request-journey-scroll"]'),
+        layout: {
+          viewportWidth: window.innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+        },
+      };
+    })()`);
+    mobileFlowTraceScreenshot = await screenshot("aap-ui-mobile-flow-trace.png");
+    assert(mobileFlowTraceState.selectedTab === "Flow Trace", "Mobile Flow Trace tab should be selected");
+    assert(mobileFlowTraceState.timelineRows === latestTrace.timeline.length, "Mobile Flow Trace should render the backend-owned timeline");
+    assertBoundedScrollPanel(mobileFlowTraceState.requestJourneyScroll, "Mobile Flow Trace Request Journey");
+    assertNoDocumentHorizontalOverflow(mobileFlowTraceState.layout, "Mobile Flow Trace");
+  }
+
   ws.close();
   return {
     ok: true,
@@ -493,6 +556,8 @@ async function runChecks() {
       applications: applicationsScreenshot,
       jobs: jobsScreenshot,
       bots: botsScreenshot,
+      mobileServiceNow: mobileServiceNowScreenshot,
+      mobileFlowTrace: mobileFlowTraceScreenshot,
     },
     incomingRows: activeServiceNow.rows.length,
     allRows: allServiceNow.rows.length,
@@ -508,6 +573,11 @@ function assertBoundedScrollPanel(panel, label) {
   assert(panel?.exists, `${label} should render in a bounded scroll panel`);
   assert(panel.overflowY === "auto", `${label} scroll panel should own vertical overflow`);
   assert(panel.maxHeight && panel.maxHeight !== "none", `${label} scroll panel should have a maximum height`);
+}
+
+function assertNoDocumentHorizontalOverflow(layout, label) {
+  const overflow = Number(layout?.documentWidth ?? 0) - Number(layout?.viewportWidth ?? 0);
+  assert(overflow <= 1, `${label} should not create document horizontal overflow. Overflow: ${overflow}px`);
 }
 
 async function fetchJson(pathName) {
