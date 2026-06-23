@@ -51,9 +51,12 @@ Shared statuses are `starting`, `online`, `idle`, `running`, `missing_config`,
 _Avoid_: Queue count only
 
 **Safe Operational Control**:
-A limited dashboard action that nudges an automatic process, such as running
-intake or writeback now. It does not delete records, force-claim jobs, restart
-processes, or bypass approval and audit boundaries.
+A limited dashboard action that observes or validates platform wiring, such as
+refreshing dashboard data or testing ServiceNow connectivity. It does not run
+broad intake/writeback passes, delete records, force-claim jobs, restart
+processes, or bypass approval and audit boundaries. Targeted demo/debug
+commands may exist in CLI or API runbooks, but they should not become default
+dashboard controls.
 _Avoid_: Destructive admin action, manual execution path
 
 **Queue**:

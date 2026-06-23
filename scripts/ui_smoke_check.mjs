@@ -267,6 +267,7 @@ async function runChecks() {
   assert(/\bincoming:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should foreground incoming count");
   assert(!/\bclosed:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should hide terminal closed buckets");
   assert(!/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(activeServiceNow.statusFilterSummary), "Incoming status filters should not list terminal statuses");
+  assert(!/Run intake|Run writeback/i.test(activeServiceNow.body), "Dashboard should not expose broad manual intake/writeback controls");
 
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {

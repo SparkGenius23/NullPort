@@ -119,17 +119,6 @@ export type ServiceNowTestResult = {
   records_seen: number;
 };
 
-export type ServiceNowSyncResult = {
-  ok: boolean;
-  fetched: number;
-  created: number;
-  updated: number;
-  parsed: number;
-  queued: number;
-  writebacks: number;
-  message: string;
-};
-
 export type ServiceNowTicket = {
   id: string;
   number: string;
@@ -325,18 +314,6 @@ export function getServiceNowWorkerStatus() {
 
 export function testServiceNowConnection() {
   return request<ServiceNowTestResult>("/servicenow/connection/test", {
-    method: "POST"
-  });
-}
-
-export function syncServiceNowTickets() {
-  return request<ServiceNowSyncResult>("/servicenow/intake/sync", {
-    method: "POST"
-  });
-}
-
-export function runServiceNowWriteback() {
-  return request<ServiceNowSyncResult>("/servicenow/writeback/run", {
     method: "POST"
   });
 }

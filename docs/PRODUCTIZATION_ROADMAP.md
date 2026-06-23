@@ -55,8 +55,10 @@ Implementation:
   absent.
 - Add `GET /api/v1/workers`.
 - Add dashboard `Queues & Workers` view with Worker Health and queue counts.
-- Keep only Safe Operational Controls: refresh, run intake now, run writeback
-  now.
+- Keep only Safe Operational Controls in the dashboard: refresh and
+  connectivity diagnostics. Intake and writeback should run automatically from
+  Workers; targeted runbook/API commands are for demos and debugging, not
+  default dashboard controls.
 
 Acceptance criteria:
 
@@ -374,4 +376,3 @@ For each slice:
 4. Run frontend build if UI changed.
 5. Run targeted demo or API smoke test.
 6. Commit the slice independently.
-
