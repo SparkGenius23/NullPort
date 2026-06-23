@@ -158,6 +158,12 @@ cd ..
 node scripts/ui_smoke_check.mjs
 ```
 
+The smoke check runs desktop and mobile viewport passes, validates bounded
+dashboard scroll regions, writes screenshots such as
+`/tmp/aap-ui-flow-trace.png`, and writes a run manifest at
+`/tmp/aap-ui-smoke-manifest.json`. Override output locations with
+`AAP_UI_SMOKE_SCREENSHOT_DIR` and `AAP_UI_SMOKE_MANIFEST`.
+
 ## Payroll Desktop Demo
 
 The Windows demo target is the Payroll Management App.

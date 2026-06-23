@@ -135,6 +135,12 @@ node scripts/ui_smoke_check.mjs
 
 The smoke check launches headless Chromium, verifies the main dashboard
 semantics, and writes screenshots such as `/tmp/aap-ui-servicenow-incoming.png`.
+It runs desktop and mobile viewport passes, verifies that visible dashboard
+scroll regions own their overflow, and writes a manifest at
+`/tmp/aap-ui-smoke-manifest.json`. The manifest records the checked viewports,
+named assertions, screenshot paths, screenshot sizes, and row-count summary.
+Use `AAP_UI_SMOKE_SCREENSHOT_DIR` or `AAP_UI_SMOKE_MANIFEST` to redirect the
+artifacts.
 
 ## 3.1 Slack MVP Configuration
 
@@ -226,6 +232,8 @@ Dashboard smoke check:
 cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
 node scripts/ui_smoke_check.mjs
 ```
+
+The run writes screenshots and `/tmp/aap-ui-smoke-manifest.json` by default.
 
 ## 6. Windows VM Prerequisites
 
