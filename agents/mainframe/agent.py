@@ -565,15 +565,22 @@ def run_tk4_rakf_recipe(
             exit_tso_edit_without_save(terminal)
             recorder.capture("11-nochange-exit", terminal.screen_text())
             return RecipeResult("already_present", f"{group} already present for {user}", True, True)
-        backend.event(job_id, "step", f"adding RAKF user table row for {user}/{group}")
-        terminal.send_command("BOTTOM")
-        recorder.capture("11-bottom-before-insert", terminal.screen_text())
-        terminal.send_command("INPUT")
-        recorder.capture("12-input-mode", terminal.screen_text())
-        terminal.send_command(row)
-        recorder.capture("13-input-row", terminal.screen_text())
-        terminal.send_command("")
-        recorder.capture("14-input-end", terminal.screen_text())
+        if is_demo_rakf_subject(user, group):
+            backend.event(job_id, "step", f"rewriting sorted TK4 demo rows with {user}/{group} present")
+            desired_rows = demo_rakf_state(terminal, user, group)
+            desired_rows[(user, group)] = True
+            rewrite_demo_rakf_rows(terminal, desired_rows)
+            recorder.capture("11-rewrite-demo-rows", terminal.screen_text())
+        else:
+            backend.event(job_id, "step", f"adding RAKF user table row for {user}/{group}")
+            terminal.send_command("BOTTOM")
+            recorder.capture("11-bottom-before-insert", terminal.screen_text())
+            terminal.send_command("INPUT")
+            recorder.capture("12-input-mode", terminal.screen_text())
+            terminal.send_command(row)
+            recorder.capture("13-input-row", terminal.screen_text())
+            terminal.send_command("")
+            recorder.capture("14-input-end", terminal.screen_text())
         changed = True
     else:
         if not present:
@@ -581,9 +588,16 @@ def run_tk4_rakf_recipe(
             exit_tso_edit_without_save(terminal)
             recorder.capture("11-nochange-exit", terminal.screen_text())
             return RecipeResult("already_absent", f"{group} already absent for {user}", False, False)
-        backend.event(job_id, "step", f"deleting RAKF user table row for {user}/{group}")
-        terminal.send_command("DELETE")
-        recorder.capture("11-delete-row", terminal.screen_text())
+        if is_demo_rakf_subject(user, group):
+            backend.event(job_id, "step", f"rewriting sorted TK4 demo rows with {user}/{group} absent")
+            desired_rows = demo_rakf_state(terminal, user, group)
+            desired_rows[(user, group)] = False
+            rewrite_demo_rakf_rows(terminal, desired_rows)
+            recorder.capture("11-rewrite-demo-rows", terminal.screen_text())
+        else:
+            backend.event(job_id, "step", f"deleting RAKF user table row for {user}/{group}")
+            terminal.send_command("DELETE")
+            recorder.capture("11-delete-row", terminal.screen_text())
         changed = True
 
     if changed:
@@ -621,6 +635,38 @@ def run_tk4_rakf_recipe(
 
 def rakf_user_row(user: str, group: str, password: str = "PASS4U", update_allowed: str = "N") -> str:
     return f"{user:<8} {group:<8} {password:<8} {update_allowed}"
+
+
+def is_demo_rakf_subject(user: str, group: str) -> bool:
+    return user in DEMO_RAKF_USERS and group == "PAYROLL"
+
+
+def demo_rakf_state(terminal: Terminal, user: str, group: str) -> dict[tuple[str, str], bool]:
+    pairs = set(DEMO_RAKF_ROWS)
+    pairs.add((user, group))
+    return {
+        pair: rakf_find_current_line(terminal, rakf_user_row(*pair))
+        for pair in sorted(pairs)
+    }
+
+
+def rewrite_demo_rakf_rows(terminal: Terminal, desired_rows: dict[tuple[str, str], bool]) -> None:
+    for demo_user in DEMO_RAKF_USERS:
+        rakf_delete_user_rows(terminal, demo_user)
+
+    rows = [
+        rakf_user_row(user, group)
+        for user, group in sorted(desired_rows)
+        if desired_rows[(user, group)]
+    ]
+    if not rows:
+        return
+
+    terminal.send_command("BOTTOM")
+    terminal.send_command("INPUT")
+    for row in rows:
+        terminal.send_command(row)
+    terminal.send_command("")
 
 
 def rakf_find_current_line(terminal: Terminal, row: str) -> bool:
@@ -718,7 +764,7 @@ def activate_rakf_users(options: AgentOptions) -> str:
 
 
 def rakf_activation_failed(screen: str) -> bool:
-    upper = screen.upper()
+    upper = latest_rakfuser_log_block(screen).upper()
     return any(
         marker in upper
         for marker in (
@@ -727,6 +773,28 @@ def rakf_activation_failed(screen: str) -> bool:
             "ABEND S000 U0200",
         )
     )
+
+
+def latest_rakfuser_log_block(screen: str) -> str:
+    upper = screen.upper()
+    starts = [
+        upper.rfind("$HASP100 RAKFUSER"),
+        upper.rfind("IEF403I RAKFUSER"),
+        upper.rfind("RAKFUSER STARTED"),
+    ]
+    start = max(starts)
+    if start < 0:
+        return screen
+
+    end_marker = "$HASP250 RAKFUSER IS PURGED"
+    end = upper.find(end_marker, start)
+    if end < 0:
+        return screen[start:]
+    end += len(end_marker)
+    newline = upper.find("\n", end)
+    if newline >= 0:
+        end = newline
+    return screen[start:end]
 
 
 def run_grant(
