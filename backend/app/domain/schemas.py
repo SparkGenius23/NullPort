@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.enums import Action, AgentStatus, EventType, JobStatus, RuntimeType
+from app.domain.enums import Action, AgentStatus, EventType, JobStatus, RuntimeType, WorkerStatus
 
 
 class ApplicationCreate(BaseModel):
@@ -66,6 +66,24 @@ class AgentRead(BaseModel):
 class AgentRegisterResponse(BaseModel):
     agent: AgentRead
     token: str
+
+
+class WorkerHealthRead(BaseModel):
+    id: str
+    worker_name: str
+    worker_type: str
+    status: WorkerStatus
+    hostname: str
+    process_id: int
+    last_heartbeat_at: datetime | None
+    last_started_at: datetime | None
+    last_completed_at: datetime | None
+    last_error: str
+    last_result: dict[str, Any]
+    poll_seconds: int
+    stale_seconds: int
+    created_at: datetime
+    updated_at: datetime
 
 
 class JobCreate(BaseModel):

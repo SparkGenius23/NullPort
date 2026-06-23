@@ -5,7 +5,7 @@ from sqlalchemy import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, new_id, utcnow
-from app.domain.enums import Action, AgentStatus, JobStatus, RuntimeType
+from app.domain.enums import Action, AgentStatus, JobStatus, RuntimeType, WorkerStatus
 
 
 class TargetApplication(Base):
@@ -47,6 +47,25 @@ class AutomationAgent(Base):
         back_populates="claimed_by_agent",
         foreign_keys="AutomationJob.claimed_by_agent_id",
     )
+
+
+class PlatformWorker(Base):
+    __tablename__ = "platform_workers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    worker_name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    worker_type: Mapped[str] = mapped_column(String(120), index=True)
+    status: Mapped[str] = mapped_column(String(40), default=WorkerStatus.STARTING.value, index=True)
+    hostname: Mapped[str] = mapped_column(String(240), default="")
+    process_id: Mapped[int] = mapped_column(Integer, default=0)
+    last_heartbeat_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_started_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_completed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    last_result: Mapped[dict] = mapped_column(JSON, default=dict)
+    poll_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class AutomationJob(Base):

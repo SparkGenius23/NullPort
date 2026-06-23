@@ -1,3 +1,13 @@
+x-backend-common: &backend-common
+  build:
+    context: ./backend
+  env_file:
+    - ../.env
+  environment:
+    AAP_DATABASE_URL: postgresql+asyncpg://access:access@postgres:5432/access_automation
+    AAP_ARTIFACT_ROOT: /app/var/artifacts
+    AAP_AUTO_CREATE_DB: "false"
+
 services:
   postgres:
     image: postgres:16
@@ -15,15 +25,8 @@ services:
       timeout: 5s
       retries: 10
 
-  backend:
-    build:
-      context: ./backend
-    env_file:
-      - ../.env
-    environment:
-      AAP_DATABASE_URL: postgresql+asyncpg://access:access@postgres:5432/access_automation
-      AAP_ARTIFACT_ROOT: /app/var/artifacts
-      AAP_AUTO_CREATE_DB: "false"
+  backend-api:
+    <<: *backend-common
     ports:
       - "8000:8000"
     volumes:
@@ -34,18 +37,62 @@ services:
     command: >
       sh -c "alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2).read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  servicenow-intake-worker:
+    <<: *backend-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-api:
+        condition: service_healthy
+    command: python -m app.workers.service_now_worker
+
+  servicenow-writeback-worker:
+    <<: *backend-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-api:
+        condition: service_healthy
+    command: python -m app.workers.service_now_writeback_worker
+
+  slack-outbox-worker:
+    <<: *backend-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-api:
+        condition: service_healthy
+    command: python -m app.workers.slack_outbox_worker
+
+  slack-socket-worker:
+    <<: *backend-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend-api:
+        condition: service_healthy
+    command: python -m app.workers.slack_socket_worker
 
   frontend:
     image: node:22-alpine
     working_dir: /app
     command: sh -c "corepack enable && pnpm install && pnpm dev"
+    environment:
+      VITE_API_PROXY_TARGET: http://backend-api:8000
     ports:
       - "5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
     depends_on:
-      - backend
+      backend-api:
+        condition: service_healthy
 
 volumes:
   postgres_data:

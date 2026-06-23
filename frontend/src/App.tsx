@@ -9,7 +9,6 @@ import {
   Database,
   ExternalLink,
   FileText,
-  MessageSquare,
   RefreshCw,
   ServerCog,
   TicketCheck
@@ -33,6 +32,7 @@ import {
   listAgents,
   listApplications,
   listJobs,
+  listWorkers,
   listServiceNowTickets,
   listSlackAccessRequests,
   listSlackOutbox,
@@ -43,6 +43,7 @@ import {
   SlackOutboxItem,
   SlackStatus,
   SlackTicketThread,
+  WorkerHealth,
   syncServiceNowTickets,
   testServiceNowConnection
 } from "@/api";
@@ -87,6 +88,7 @@ export function App() {
   const queryClient = useQueryClient();
   const applications = useQuery({ queryKey: ["applications"], queryFn: listApplications });
   const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents });
+  const workers = useQuery({ queryKey: ["workers"], queryFn: listWorkers, refetchInterval: 5000 });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: listJobs, refetchInterval: 5000 });
   const health = useQuery({ queryKey: ["health"], queryFn: getHealthStatus, refetchInterval: 5000, retry: 1 });
   const snowConnection = useQuery({ queryKey: ["servicenow-connection"], queryFn: getServiceNowConnection });
@@ -121,6 +123,7 @@ export function App() {
   const anyFetching =
     applications.isFetching ||
     agents.isFetching ||
+    workers.isFetching ||
     jobs.isFetching ||
     snowConnection.isFetching ||
     snowTickets.isFetching ||
@@ -132,6 +135,7 @@ export function App() {
   const queryErrors = [
     { label: "Applications", error: applications.error },
     { label: "Bots", error: agents.error },
+    { label: "Workers", error: workers.error },
     { label: "Jobs", error: jobs.error },
     { label: "ServiceNow connection", error: snowConnection.error },
     { label: "ServiceNow tickets", error: snowTickets.error },
@@ -176,12 +180,13 @@ export function App() {
           <Metric icon={<Bot />} label="Bots" value={agents.data?.length ?? 0} />
           <Metric icon={<TicketCheck />} label="ServiceNow" value={snowTickets.data?.length ?? 0} />
           <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [])} />
-          <Metric icon={<MessageSquare />} label="Slack Outbox" value={sumCounts(slackStatus.data?.outbox_counts ?? {})} />
+          <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} />
         </section>
 
         <Tabs defaultValue="servicenow">
           <TabsList>
             <TabsTrigger value="servicenow">ServiceNow</TabsTrigger>
+            <TabsTrigger value="queues-workers">Queues & Workers</TabsTrigger>
             <TabsTrigger value="applications">Applications</TabsTrigger>
             <TabsTrigger value="jobs">Jobs</TabsTrigger>
             <TabsTrigger value="bots">Bots</TabsTrigger>
@@ -217,6 +222,21 @@ export function App() {
               </Card>
               <ServiceNowTicketDetail ticket={selectedTicket} jobs={jobs.data ?? []} />
             </div>
+          </TabsContent>
+
+          <TabsContent value="queues-workers">
+            <QueuesWorkersView
+              workers={workers.data ?? []}
+              workerLoading={workers.isLoading}
+              workerRefreshing={workers.isFetching}
+              configured={snowConnection.data?.configured ?? false}
+              pollSeconds={workerStatus.data?.poll_interval_seconds ?? 10}
+              serviceNowIntakeQueue={workerStatus.data?.service_now_intake_queue ?? workerStatus.data?.service_now_queue ?? {}}
+              serviceNowWritebackQueue={workerStatus.data?.service_now_writeback_queue ?? {}}
+              botJobQueue={workerStatus.data?.bot_job_queue ?? {}}
+              slackOutboxCounts={slackStatus.data?.outbox_counts ?? {}}
+              slackRequestCounts={slackStatus.data?.access_request_counts ?? {}}
+            />
           </TabsContent>
 
           <TabsContent value="applications">
@@ -458,25 +478,113 @@ function SlackOutboxTable({ items }: { items: SlackOutboxItem[] }) {
   );
 }
 
-function ServiceNowPanel({
+function QueuesWorkersView({
+  workers,
+  workerLoading,
+  workerRefreshing,
   configured,
-  instanceUrl,
-  table,
-  query,
   pollSeconds,
   serviceNowIntakeQueue,
   serviceNowWritebackQueue,
-  botJobQueue
+  botJobQueue,
+  slackOutboxCounts,
+  slackRequestCounts
 }: {
+  workers: WorkerHealth[];
+  workerLoading: boolean;
+  workerRefreshing: boolean;
   configured: boolean;
-  instanceUrl: string;
-  table: string;
-  query: string;
   pollSeconds: number;
   serviceNowIntakeQueue: Record<string, number>;
   serviceNowWritebackQueue: Record<string, number>;
   botJobQueue: Record<string, number>;
+  slackOutboxCounts: Record<string, number>;
+  slackRequestCounts: Record<string, number>;
 }) {
+  if (workerLoading) return <Skeleton className="h-72 w-full" />;
+  const onlineWorkers = workers.filter((worker) => ["online", "idle", "running"].includes(worker.status)).length;
+
+  return (
+    <div className="grid gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Queue Operations</CardTitle>
+          <CardDescription>Postgres-backed logical queues and backend worker liveness.</CardDescription>
+          <CardAction><LiveBadge refreshing={workerRefreshing} /></CardAction>
+        </CardHeader>
+        <CardContent className="grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
+          <div className="grid gap-3 md:grid-cols-3">
+            <Info label="Workers Online" value={`${onlineWorkers}/${workers.length}`} />
+            <Info label="ServiceNow Poll" value={`${pollSeconds}s`} />
+            <Info label="ServiceNow Config" value={configured ? "configured" : "missing_config"} />
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <QueueCounts title="service_now_intake" counts={serviceNowIntakeQueue} />
+            <QueueCounts title="service_now_writeback" counts={serviceNowWritebackQueue} />
+            <QueueCounts title="bot_job_queue" counts={botJobQueue} />
+            <QueueCounts title="slack_outbox" counts={slackOutboxCounts} />
+          </div>
+          <div className="lg:col-span-2">
+            <QueueCounts title="slack_access_requests" counts={slackRequestCounts} />
+          </div>
+          <div className="lg:col-span-2">
+            <ServiceNowActions configured={configured} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Worker Health</CardTitle>
+          <CardDescription>Current process heartbeat, last run, and last observed result.</CardDescription>
+          <CardAction><Badge variant="secondary">{workers.length} registered</Badge></CardAction>
+        </CardHeader>
+        <CardContent>
+          <WorkerHealthTable workers={workers} />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function WorkerHealthTable({ workers }: { workers: WorkerHealth[] }) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Status</TableHead>
+          <TableHead>Worker</TableHead>
+          <TableHead>Type</TableHead>
+          <TableHead>Last Heartbeat</TableHead>
+          <TableHead>Last Run</TableHead>
+          <TableHead>Last Result</TableHead>
+          <TableHead>Error</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {workers.length ? workers.map((worker) => (
+          <TableRow key={worker.id}>
+            <TableCell><StatusBadge status={worker.status} /></TableCell>
+            <TableCell>
+              <span className="font-medium">{worker.worker_name}</span>
+              <div className="text-xs text-muted-foreground">{worker.hostname || "-"} / pid {worker.process_id || "-"}</div>
+            </TableCell>
+            <TableCell>{worker.worker_type}</TableCell>
+            <TableCell>
+              {formatOptionalDate(worker.last_heartbeat_at)}
+              <div className="text-xs text-muted-foreground">{worker.stale_seconds}s stale</div>
+            </TableCell>
+            <TableCell>{formatOptionalDate(worker.last_completed_at || worker.last_started_at)}</TableCell>
+            <TableCell className="max-w-[300px] truncate">{workerResultSummary(worker)}</TableCell>
+            <TableCell className="max-w-[260px] truncate">{worker.last_error || "-"}</TableCell>
+          </TableRow>
+        )) : <EmptyTableRow colSpan={7} message="No backend worker heartbeat has been recorded yet." />}
+      </TableBody>
+    </Table>
+  );
+}
+
+function ServiceNowActions({ configured }: { configured: boolean }) {
   const queryClient = useQueryClient();
   const testMutation = useMutation({
     mutationFn: testServiceNowConnection,
@@ -498,9 +606,7 @@ function ServiceNowPanel({
       toast.error("ServiceNow sync failed", { description: errorMessage(error) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
-      void queryClient.invalidateQueries({ queryKey: ["servicenow-worker-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      invalidateOperationalQueries(queryClient);
     }
   });
   const writebackMutation = useMutation({
@@ -514,13 +620,48 @@ function ServiceNowPanel({
       toast.error("ServiceNow writeback failed", { description: errorMessage(error) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
-      void queryClient.invalidateQueries({ queryKey: ["servicenow-worker-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      invalidateOperationalQueries(queryClient);
     }
   });
   const busy = testMutation.isPending || syncMutation.isPending || writebackMutation.isPending;
 
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 sm:flex-row">
+      <Button onClick={() => testMutation.mutate()} disabled={busy || !configured}>
+        <Activity data-icon="inline-start" className={testMutation.isPending ? "animate-pulse" : undefined} />
+        {testMutation.isPending ? "Testing" : "Test ServiceNow"}
+      </Button>
+      <Button onClick={() => syncMutation.mutate()} disabled={busy || !configured} variant="outline">
+        <RefreshCw data-icon="inline-start" className={syncMutation.isPending ? "animate-spin" : undefined} />
+        {syncMutation.isPending ? "Running Intake" : "Run Intake Once"}
+      </Button>
+      <Button onClick={() => writebackMutation.mutate()} disabled={busy || !configured} variant="outline">
+        <RefreshCw data-icon="inline-start" className={writebackMutation.isPending ? "animate-spin" : undefined} />
+        {writebackMutation.isPending ? "Running Writeback" : "Run Writeback Once"}
+      </Button>
+    </div>
+  );
+}
+
+function ServiceNowPanel({
+  configured,
+  instanceUrl,
+  table,
+  query,
+  pollSeconds,
+  serviceNowIntakeQueue,
+  serviceNowWritebackQueue,
+  botJobQueue
+}: {
+  configured: boolean;
+  instanceUrl: string;
+  table: string;
+  query: string;
+  pollSeconds: number;
+  serviceNowIntakeQueue: Record<string, number>;
+  serviceNowWritebackQueue: Record<string, number>;
+  botJobQueue: Record<string, number>;
+}) {
   return (
     <Card>
       <CardHeader>
@@ -539,19 +680,8 @@ function ServiceNowPanel({
           <QueueCounts title="service_now_writeback" counts={serviceNowWritebackQueue} />
           <QueueCounts title="bot_job_queue" counts={botJobQueue} />
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row lg:col-span-2">
-          <Button onClick={() => testMutation.mutate()} disabled={busy || !configured}>
-            <Activity data-icon="inline-start" className={testMutation.isPending ? "animate-pulse" : undefined} />
-            {testMutation.isPending ? "Testing" : "Test"}
-          </Button>
-          <Button onClick={() => syncMutation.mutate()} disabled={busy || !configured} variant="outline">
-            <RefreshCw data-icon="inline-start" className={syncMutation.isPending ? "animate-spin" : undefined} />
-            {syncMutation.isPending ? "Running Intake" : "Run Intake"}
-          </Button>
-          <Button onClick={() => writebackMutation.mutate()} disabled={busy || !configured} variant="outline">
-            <RefreshCw data-icon="inline-start" className={writebackMutation.isPending ? "animate-spin" : undefined} />
-            {writebackMutation.isPending ? "Running Writeback" : "Run Writeback"}
-          </Button>
+        <div className="lg:col-span-2">
+          <ServiceNowActions configured={configured} />
         </div>
       </CardContent>
     </Card>
@@ -1282,11 +1412,11 @@ function QueryErrorBanner({ errors }: { errors: Array<{ label: string; error: un
 function StatusBadge({ status }: { status: string }) {
   const normalized = status.toLowerCase();
   const variant =
-    normalized.includes("error") || normalized.includes("dead") || normalized.includes("failed") || normalized.includes("missing")
+    normalized.includes("error") || normalized.includes("dead") || normalized.includes("failed") || normalized.includes("missing") || normalized.includes("offline") || normalized.includes("disabled") || normalized.includes("degraded")
       ? "destructive"
       : normalized.includes("running") || normalized.includes("claimed") || normalized.includes("queued") || normalized.includes("pending") || normalized.includes("waiting") || normalized.includes("in_progress")
         ? "secondary"
-      : normalized.includes("succeeded") || normalized.includes("closed") || normalized.includes("online") || normalized.includes("configured")
+      : normalized.includes("succeeded") || normalized.includes("closed") || normalized.includes("online") || normalized.includes("idle") || normalized.includes("configured")
           ? "default"
           : "outline";
 
@@ -1319,6 +1449,15 @@ function queuedCount(jobs: Job[]) {
 
 function sumCounts(counts: Record<string, number>) {
   return Object.values(counts).reduce((sum, value) => sum + value, 0);
+}
+
+function invalidateOperationalQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: ["servicenow-tickets"] });
+  void queryClient.invalidateQueries({ queryKey: ["servicenow-worker-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["workers"] });
+  void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+  void queryClient.invalidateQueries({ queryKey: ["slack-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["slack-outbox"] });
 }
 
 function isQueueStatus(status: string) {
@@ -1385,10 +1524,20 @@ function formatDate(value: string) {
   return new Date(value).toLocaleString();
 }
 
+function formatOptionalDate(value: string | null) {
+  return value ? formatDate(value) : "Never";
+}
+
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function workerResultSummary(worker: WorkerHealth) {
+  const entries = Object.entries(worker.last_result ?? {}).filter(([, value]) => value !== "" && value !== null && value !== undefined);
+  if (!entries.length) return "-";
+  return entries.slice(0, 5).map(([key, value]) => `${key}: ${formatValue(value)}`).join(" | ");
 }
 
 function formatValue(value: unknown): string {

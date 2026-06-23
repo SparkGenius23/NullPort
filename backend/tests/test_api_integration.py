@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 import os
 from uuid import uuid4
 
@@ -11,8 +12,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.deps import get_session
-from app.db.base import Base
+from app.db.base import Base, utcnow
+from app.domain.enums import WorkerStatus
 from app.main import create_app
+from app.services import worker_health
 
 
 TEST_DATABASE_URL = os.environ.get(
@@ -142,6 +145,58 @@ async def _agent_claim_complete_and_evidence_flow():
 
         events = (await client.get(f"/api/v1/jobs/{job_id}/events")).json()
         assert [event["event_type"] for event in events] == ["claimed", "started", "completed"]
+
+
+def test_worker_health_api_marks_stale_workers_offline():
+    anyio.run(_worker_health_api_marks_stale_workers_offline)
+
+
+async def _worker_health_api_marks_stale_workers_offline():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    async def override_get_session() -> AsyncIterator:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_session] = override_get_session
+    try:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            worker = await worker_health.record_heartbeat(
+                session,
+                worker_name="servicenow-intake-worker",
+                worker_type="servicenow_intake",
+                status=WorkerStatus.IDLE,
+                poll_seconds=10,
+                last_result={"fetched": 0, "queued": 0},
+                mark_completed=True,
+            )
+            worker.last_heartbeat_at = utcnow() - timedelta(seconds=120)
+            await session.commit()
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/v1/workers?offline_after_seconds=30")
+
+        assert response.status_code == 200
+        workers = response.json()
+        assert len(workers) == 1
+        assert workers[0]["worker_name"] == "servicenow-intake-worker"
+        assert workers[0]["status"] == "offline"
+        assert workers[0]["last_result"] == {"fetched": 0, "queued": 0}
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
 
 
 def test_remove_technical_error_escalates_without_retry():

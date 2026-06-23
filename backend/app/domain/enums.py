@@ -21,6 +21,18 @@ class AgentStatus(StrEnum):
     DISABLED = "disabled"
 
 
+class WorkerStatus(StrEnum):
+    STARTING = "starting"
+    ONLINE = "online"
+    IDLE = "idle"
+    RUNNING = "running"
+    MISSING_CONFIG = "missing_config"
+    DEGRADED = "degraded"
+    FAILED = "failed"
+    OFFLINE = "offline"
+    DISABLED = "disabled"
+
+
 class EventType(StrEnum):
     CLAIMED = "claimed"
     STARTED = "started"

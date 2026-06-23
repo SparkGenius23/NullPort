@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import suppress
 import logging
 from typing import Any
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
+from app.domain.enums import WorkerStatus
 from app.services import slack
+from app.services import worker_health
 
 
 LOGGER = logging.getLogger(__name__)
+DEFAULT_WORKER_NAME = "slack-socket-worker"
+WORKER_TYPE = "slack_socket"
 
 
 def build_preview_blocks(request: Any) -> list[dict[str, Any]]:
@@ -95,16 +100,91 @@ def slack_context_from_body(body: dict[str, Any], *, channel_id: str | None = No
     )
 
 
+async def record_health(
+    *,
+    worker_name: str,
+    status: WorkerStatus,
+    poll_seconds: int,
+    last_error: str | None = "",
+    last_result: dict | None = None,
+    mark_started: bool = False,
+    mark_completed: bool = False,
+) -> None:
+    async with AsyncSessionLocal() as session:
+        await worker_health.record_heartbeat(
+            session,
+            worker_name=worker_name,
+            worker_type=WORKER_TYPE,
+            status=status,
+            poll_seconds=poll_seconds,
+            last_error=last_error,
+            last_result=last_result,
+            mark_started=mark_started,
+            mark_completed=mark_completed,
+        )
+
+
+def configuration_status() -> tuple[WorkerStatus | None, str]:
+    settings = get_settings()
+    if not settings.slack_enabled:
+        return WorkerStatus.DISABLED, "AAP_SLACK_ENABLED is false"
+    if not settings.slack_bot_token:
+        return WorkerStatus.MISSING_CONFIG, "AAP_SLACK_BOT_TOKEN is not configured"
+    if not settings.slack_app_token:
+        return WorkerStatus.MISSING_CONFIG, "AAP_SLACK_APP_TOKEN is not configured"
+    return None, ""
+
+
+async def report_forever(*, worker_name: str, status: WorkerStatus, poll_seconds: int, message: str) -> None:
+    while True:
+        await record_health(
+            worker_name=worker_name,
+            status=status,
+            poll_seconds=poll_seconds,
+            last_error=message if status in {WorkerStatus.MISSING_CONFIG, WorkerStatus.FAILED} else "",
+            last_result={"next_poll_seconds": poll_seconds},
+        )
+        if status == WorkerStatus.MISSING_CONFIG:
+            LOGGER.warning("Slack Socket Mode worker missing config: %s", message)
+        elif status == WorkerStatus.FAILED:
+            LOGGER.error("Slack Socket Mode worker failed: %s", message)
+        await asyncio.sleep(poll_seconds)
+
+
+async def socket_health_loop(*, worker_name: str, poll_seconds: int) -> None:
+    while True:
+        await record_health(
+            worker_name=worker_name,
+            status=WorkerStatus.ONLINE,
+            poll_seconds=poll_seconds,
+            last_error="",
+            last_result={"socket_mode": "listening"},
+        )
+        await asyncio.sleep(poll_seconds)
+
+
 async def run_socket_mode() -> None:
+    settings = get_settings()
+    worker_name = worker_health.configured_worker_name(DEFAULT_WORKER_NAME)
+    interval = max(10, settings.slack_outbox_poll_seconds)
+    await record_health(worker_name=worker_name, status=WorkerStatus.STARTING, poll_seconds=interval)
+
+    config_status, config_message = configuration_status()
+    if config_status:
+        await report_forever(worker_name=worker_name, status=config_status, poll_seconds=interval, message=config_message)
+        return
+
     try:
         from slack_bolt.async_app import AsyncApp
         from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
     except ImportError as exc:
-        raise SystemExit(f"Install Slack Socket Mode worker dependencies: {exc}") from exc
-
-    settings = get_settings()
-    if not settings.slack_bot_token or not settings.slack_app_token:
-        raise SystemExit("AAP_SLACK_BOT_TOKEN and AAP_SLACK_APP_TOKEN are required")
+        await report_forever(
+            worker_name=worker_name,
+            status=WorkerStatus.FAILED,
+            poll_seconds=interval,
+            message=f"Install Slack Socket Mode worker dependencies: {exc}",
+        )
+        return
 
     app = AsyncApp(token=settings.slack_bot_token, signing_secret=settings.slack_signing_secret or None)
 
@@ -225,7 +305,30 @@ async def run_socket_mode() -> None:
                 await respond(text=f"Could not cancel request: {exc}", replace_original=False)
 
     handler = AsyncSocketModeHandler(app, settings.slack_app_token)
-    await handler.start_async()
+    heartbeat_task = asyncio.create_task(socket_health_loop(worker_name=worker_name, poll_seconds=interval))
+    try:
+        await record_health(
+            worker_name=worker_name,
+            status=WorkerStatus.ONLINE,
+            poll_seconds=interval,
+            last_error="",
+            last_result={"socket_mode": "starting"},
+            mark_started=True,
+        )
+        await handler.start_async()
+    except Exception as exc:
+        await record_health(
+            worker_name=worker_name,
+            status=WorkerStatus.FAILED,
+            poll_seconds=interval,
+            last_error=str(exc),
+            mark_completed=True,
+        )
+        raise
+    finally:
+        heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await heartbeat_task
 
 
 def main() -> None:

@@ -27,6 +27,35 @@ export type Agent = {
   last_seen_at: string | null;
 };
 
+export type WorkerStatus =
+  | "starting"
+  | "online"
+  | "idle"
+  | "running"
+  | "missing_config"
+  | "degraded"
+  | "failed"
+  | "offline"
+  | "disabled";
+
+export type WorkerHealth = {
+  id: string;
+  worker_name: string;
+  worker_type: string;
+  status: WorkerStatus;
+  hostname: string;
+  process_id: number;
+  last_heartbeat_at: string | null;
+  last_started_at: string | null;
+  last_completed_at: string | null;
+  last_error: string;
+  last_result: Record<string, unknown>;
+  poll_seconds: number;
+  stale_seconds: number;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Job = {
   id: string;
   application_id: string;
@@ -240,6 +269,10 @@ export function createApplication(payload: {
 
 export function listAgents() {
   return request<Agent[]>("/agents");
+}
+
+export function listWorkers() {
+  return request<WorkerHealth[]>("/workers");
 }
 
 export function listJobs() {
