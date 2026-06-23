@@ -219,6 +219,50 @@ export type SlackTicketThread = {
   updated_at: string;
 };
 
+export type AutomationResult = {
+  id: string;
+  job_id: string;
+  final_status: string;
+  message: string;
+  before_state: Record<string, unknown>;
+  after_state: Record<string, unknown>;
+  raw: Record<string, unknown>;
+  evidence_ids: string[];
+  created_at: string;
+};
+
+export type FlowTraceEvidence = Omit<EvidenceArtifact, "storage_path"> & {
+  agent_id: string | null;
+};
+
+export type FlowTraceJobEvent = JobEvent & {
+  job_id: string;
+  agent_id: string | null;
+};
+
+export type FlowTraceTimelineEvent = {
+  source: string;
+  event_type: string;
+  message: string;
+  ref_id: string;
+  created_at: string;
+};
+
+export type FlowTrace = {
+  origin_summary: Record<string, unknown>;
+  slack_request: SlackAccessRequest | null;
+  servicenow_ticket: ServiceNowTicket | null;
+  ticket_events: ServiceNowTicketEvent[];
+  jobs: Job[];
+  job_events: FlowTraceJobEvent[];
+  automation_results: AutomationResult[];
+  evidence: FlowTraceEvidence[];
+  slack_ticket_thread: SlackTicketThread | null;
+  slack_outbox: SlackOutboxItem[];
+  writeback_outcome: Record<string, unknown>;
+  timeline: FlowTraceTimelineEvent[];
+};
+
 export type HealthStatus = {
   status: string;
 };
@@ -340,4 +384,16 @@ export function listSlackOutbox() {
 
 export function listSlackTicketThreads() {
   return request<SlackTicketThread[]>("/slack/ticket-threads");
+}
+
+export function getFlowTraceByTicket(number: string) {
+  return request<FlowTrace>(`/flow-traces/by-ticket/${encodeURIComponent(number)}`);
+}
+
+export function getFlowTraceByJob(jobId: string) {
+  return request<FlowTrace>(`/flow-traces/by-job/${encodeURIComponent(jobId)}`);
+}
+
+export function getFlowTraceBySlackRequest(requestId: string) {
+  return request<FlowTrace>(`/flow-traces/by-slack-request/${encodeURIComponent(requestId)}`);
 }

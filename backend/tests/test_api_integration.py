@@ -14,8 +14,20 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.deps import get_session
 from app.api import servicenow as servicenow_api
 from app.db.base import Base, utcnow
-from app.db.models import AutomationAgent
-from app.domain.enums import AgentStatus, WorkerStatus
+from app.db.models import (
+    AutomationAgent,
+    AutomationJob,
+    AutomationJobEvent,
+    AutomationResult,
+    EvidenceArtifact,
+    ServiceNowTicket,
+    ServiceNowTicketEvent,
+    SlackAccessRequest,
+    SlackOutboxItem,
+    SlackTicketThread,
+    TargetApplication,
+)
+from app.domain.enums import AgentStatus, EventType, JobStatus, WorkerStatus
 from app.main import create_app
 from app.services import worker_health
 
@@ -60,6 +72,184 @@ def test_agent_claim_complete_and_evidence_flow():
 
 def test_targeted_servicenow_sync_endpoint(monkeypatch):
     anyio.run(_targeted_servicenow_sync_endpoint, monkeypatch)
+
+
+def test_flow_trace_api_correlates_ticket_job_and_slack():
+    anyio.run(_flow_trace_api_correlates_ticket_job_and_slack)
+
+
+async def _flow_trace_api_correlates_ticket_job_and_slack():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    async def override_get_session() -> AsyncIterator:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_session] = override_get_session
+    try:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            target_app = TargetApplication(
+                app_key="payroll_management",
+                display_name="Payroll Management App",
+                runtime_type="desktop_fla_ui",
+                required_capability="desktop_fla_ui",
+                allowed_actions=["grant", "remove", "disable"],
+                active_recipe="standard_grant_role",
+                config={},
+                enabled=True,
+            )
+            session.add(target_app)
+            await session.flush()
+
+            ticket = ServiceNowTicket(
+                number="INC0091001",
+                sys_id="sys-flow-1",
+                requestor="Slack Requester",
+                short_description="IAM POC - grant Payroll Viewer to E1007",
+                status="closed",
+                writeback_status="complete",
+                parsed_payload={"requests": [{"employee_id": "E1007", "action": "grant", "role": "Payroll Viewer"}]},
+            )
+            session.add(ticket)
+            await session.flush()
+
+            job = AutomationJob(
+                application_id=target_app.id,
+                action="grant",
+                user_ref={"employee_id": "E1007"},
+                entitlement_ref={"role": "Payroll Viewer"},
+                payload={"servicenow": {"recipe_key": "standard_grant_role"}},
+                recipe_key="standard_grant_role",
+                source_type="servicenow",
+                source_ref={"ticket_id": ticket.id, "number": ticket.number, "sys_id": ticket.sys_id},
+                requested_by="Slack Requester",
+                approval_ref=ticket.number,
+                status=JobStatus.SUCCEEDED.value,
+                attempts=1,
+                max_attempts=3,
+                result_summary={"message": "Granted Payroll Viewer to E1007."},
+                completed_at=utcnow(),
+            )
+            session.add(job)
+            await session.flush()
+            ticket.created_job_ids = [job.id]
+
+            session.add_all(
+                [
+                    ServiceNowTicketEvent(
+                        ticket_id=ticket.id,
+                        event_type="job_queued",
+                        message="automation job queued for E1007",
+                        payload={"job_id": job.id},
+                    ),
+                    AutomationJobEvent(
+                        job_id=job.id,
+                        event_type=EventType.STARTED.value,
+                        message="started grant Payroll Viewer for E1007",
+                        payload={},
+                    ),
+                    AutomationResult(
+                        job_id=job.id,
+                        final_status=JobStatus.SUCCEEDED.value,
+                        message="Granted Payroll Viewer to E1007.",
+                        before_state={"entitlement_present": False},
+                        after_state={"entitlement_present": True},
+                        raw={},
+                        evidence_ids=["evidence-flow-1"],
+                    ),
+                    EvidenceArtifact(
+                        id="evidence-flow-1",
+                        job_id=job.id,
+                        file_name="E1007_Payroll_Viewer_details-after.png",
+                        content_type="image/png",
+                        storage_path="/tmp/evidence-flow-1.png",
+                        sha256="a" * 64,
+                        size_bytes=1234,
+                        label="details-after",
+                    ),
+                    SlackAccessRequest(
+                        id="slack-flow-1",
+                        status="completed",
+                        workspace_id="T123",
+                        channel_id="C123",
+                        user_id="U123",
+                        user_name="requester",
+                        normalized_payload={"app_key": "payroll_management", "employee_id": "E1007"},
+                        servicenow_number=ticket.number,
+                        servicenow_sys_id=ticket.sys_id,
+                        created_job_ids=[job.id],
+                    ),
+                    SlackTicketThread(
+                        ticket_number=ticket.number,
+                        servicenow_sys_id=ticket.sys_id,
+                        origin="slack",
+                        channel_id="C123",
+                        parent_message_ts="100.1",
+                        thread_ts="100.1",
+                        latest_status="closed",
+                    ),
+                    SlackOutboxItem(
+                        status="sent",
+                        event_source_type="servicenow_ticket",
+                        event_source_id=ticket.id,
+                        ticket_number=ticket.number,
+                        channel_id="C123",
+                        operation="post_message",
+                        payload={"text": "closed"},
+                        attempts=1,
+                    ),
+                ]
+            )
+            await session.commit()
+            job_id = job.id
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            by_ticket = await client.get("/api/v1/flow-traces/by-ticket/INC0091001")
+            by_job = await client.get(f"/api/v1/flow-traces/by-job/{job_id}")
+            by_slack = await client.get("/api/v1/flow-traces/by-slack-request/slack-flow-1")
+
+        assert by_ticket.status_code == 200
+        assert by_job.status_code == 200
+        assert by_slack.status_code == 200
+        trace = by_ticket.json()
+        assert trace["origin_summary"]["origin"] == "slack"
+        assert trace["servicenow_ticket"]["number"] == "INC0091001"
+        assert trace["slack_request"]["id"] == "slack-flow-1"
+        assert [item["id"] for item in trace["jobs"]] == [job_id]
+        assert trace["automation_results"][0]["final_status"] == "succeeded"
+        assert trace["evidence"][0]["file_name"] == "E1007_Payroll_Viewer_details-after.png"
+        assert "storage_path" not in trace["evidence"][0]
+        assert trace["slack_ticket_thread"]["latest_status"] == "closed"
+        assert trace["slack_outbox"][0]["operation"] == "post_message"
+        assert trace["writeback_outcome"] == {
+            "status": "complete",
+            "ticket_status": "closed",
+            "last_error": "",
+        }
+        assert {item["source"] for item in trace["timeline"]} >= {
+            "servicenow_ticket",
+            "automation_job",
+            "automation_result",
+            "evidence",
+            "slack_outbox",
+        }
+        assert by_job.json()["servicenow_ticket"]["number"] == "INC0091001"
+        assert by_slack.json()["jobs"][0]["id"] == job_id
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
 
 
 async def _targeted_servicenow_sync_endpoint(monkeypatch):

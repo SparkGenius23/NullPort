@@ -336,3 +336,40 @@ class SlackTicketThreadRead(BaseModel):
     latest_status: str
     created_at: datetime
     updated_at: datetime
+
+
+class FlowTraceEvidenceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_id: str
+    agent_id: str | None
+    file_name: str
+    content_type: str
+    sha256: str
+    size_bytes: int
+    label: str
+    created_at: datetime
+
+
+class FlowTraceTimelineEvent(BaseModel):
+    source: str
+    event_type: str
+    message: str
+    ref_id: str
+    created_at: datetime
+
+
+class FlowTraceRead(BaseModel):
+    origin_summary: dict[str, Any]
+    slack_request: SlackAccessRequestRead | None
+    servicenow_ticket: ServiceNowTicketRead | None
+    ticket_events: list[ServiceNowTicketEventRead]
+    jobs: list[JobRead]
+    job_events: list[JobEventRead]
+    automation_results: list[AutomationResultRead]
+    evidence: list[FlowTraceEvidenceRead]
+    slack_ticket_thread: SlackTicketThreadRead | None
+    slack_outbox: list[SlackOutboxItemRead]
+    writeback_outcome: dict[str, Any]
+    timeline: list[FlowTraceTimelineEvent]

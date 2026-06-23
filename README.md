@@ -368,6 +368,17 @@ GET  /api/v1/slack/outbox
 GET  /api/v1/slack/ticket-threads
 ```
 
+Flow trace:
+
+```text
+GET  /api/v1/flow-traces/by-ticket/{number}
+GET  /api/v1/flow-traces/by-job/{job_id}
+GET  /api/v1/flow-traces/by-slack-request/{request_id}
+```
+
+These endpoints assemble one backend-owned request trace from the existing
+ServiceNow, Slack, job, evidence, and writeback records.
+
 Bots and jobs:
 
 ```text
