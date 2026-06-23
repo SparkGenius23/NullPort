@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.base import utcnow
-from app.db.models import AutomationAgent, AutomationJob, ServiceNowTicket, ServiceNowTicketEvent
+from app.db.models import AutomationAgent, AutomationJob, ServiceNowTicket, ServiceNowTicketEvent, TargetApplication
 from app.domain.enums import Action, JobStatus, TERMINAL_JOB_STATUSES
 from app.domain.schemas import JobCreate
 from app.services.applications import MAINFRAME_APP_KEY, PAYROLL_APP_KEY, ensure_mainframe_demo_application, ensure_payroll_demo_application
@@ -621,7 +621,10 @@ async def queue_status(session: AsyncSession, settings: Settings | None = None) 
         select(ServiceNowTicket.writeback_status, func.count(ServiceNowTicket.id)).group_by(ServiceNowTicket.writeback_status)
     )
     job_rows = await session.execute(
-        select(AutomationJob.status, func.count(AutomationJob.id)).group_by(AutomationJob.status)
+        select(AutomationJob.status, func.count(AutomationJob.id))
+        .join(TargetApplication, TargetApplication.id == AutomationJob.application_id)
+        .where(TargetApplication.enabled.is_(True))
+        .group_by(AutomationJob.status)
     )
     service_now_queue = {status: count for status, count in ticket_rows.all()}
     return {

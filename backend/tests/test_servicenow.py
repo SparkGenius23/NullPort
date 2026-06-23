@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.db.base import Base, utcnow
-from app.db.models import AutomationJob, ServiceNowTicket
+from app.db.models import AutomationJob, ServiceNowTicket, TargetApplication
 from app.services.applications import ensure_payroll_demo_application
 from app.services import servicenow
 
@@ -314,6 +314,10 @@ def test_failed_writeback_can_be_retried_when_requested():
     anyio.run(_failed_writeback_can_be_retried_when_requested)
 
 
+def test_queue_status_excludes_disabled_application_jobs():
+    anyio.run(_queue_status_excludes_disabled_application_jobs)
+
+
 async def _successful_job_writeback_closes_ticket():
     schema = f"aap_test_{uuid4().hex}"
     engine = create_async_engine(TEST_DATABASE_URL)
@@ -520,6 +524,69 @@ async def _failed_writeback_can_be_retried_when_requested():
         assert refreshed.status == "closed"
         assert refreshed.writeback_status == "complete"
         assert refreshed.last_error == ""
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
+
+
+async def _queue_status_excludes_disabled_application_jobs():
+    schema = f"aap_test_{uuid4().hex}"
+    engine = create_async_engine(TEST_DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        await conn.execute(text(f'SET search_path TO "{schema}"'))
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        async with session_factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}"'))
+            active_app = TargetApplication(
+                app_key="active_payroll",
+                display_name="Active Payroll",
+                runtime_type="desktop_fla_ui",
+                required_capability="desktop_fla_ui",
+                allowed_actions=["grant"],
+                active_recipe="standard_grant_role",
+                enabled=True,
+            )
+            disabled_app = TargetApplication(
+                app_key="legacy_desktop_app",
+                display_name="Legacy Desktop App",
+                runtime_type="desktop_fla_ui",
+                required_capability="desktop_fla_ui",
+                allowed_actions=["grant"],
+                active_recipe="default",
+                enabled=False,
+            )
+            session.add_all([active_app, disabled_app])
+            await session.flush()
+            session.add_all(
+                [
+                    AutomationJob(
+                        application_id=active_app.id,
+                        action="grant",
+                        user_ref={"employee_id": "E1007"},
+                        entitlement_ref={"role": "Payroll Viewer"},
+                        recipe_key="standard_grant_role",
+                        status="queued",
+                    ),
+                    AutomationJob(
+                        application_id=disabled_app.id,
+                        action="grant",
+                        user_ref={"employee_id": "E2002"},
+                        entitlement_ref={"role": "Finance Auditor"},
+                        recipe_key="default",
+                        status="queued",
+                    ),
+                ]
+            )
+            await session.commit()
+
+            status = await servicenow.queue_status(session)
+
+        assert status["bot_job_queue"] == {"queued": 1}
     finally:
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

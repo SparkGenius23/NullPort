@@ -214,7 +214,7 @@ export function App() {
           <Metric icon={<Database />} label="Applications" value={visibleApplications.length} />
           <Metric icon={<Bot />} label="Bots" value={activeBots.length} />
           <Metric icon={<TicketCheck />} label="ServiceNow" value={snowTickets.data?.length ?? 0} />
-          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [])} />
+          <Metric icon={<ClipboardList />} label="Bot Queue" value={queuedCount(jobs.data ?? [], visibleApplications)} />
           <Metric icon={<ServerCog />} label="Workers" value={workers.data?.length ?? 0} />
         </section>
 
@@ -1483,8 +1483,9 @@ function recipes(app: Application): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
 }
 
-function queuedCount(jobs: Job[]) {
-  return jobs.filter((job) => isQueueStatus(job.status)).length;
+function queuedCount(jobs: Job[], applications: Application[]) {
+  const visibleApplicationIds = new Set(applications.map((app) => app.id));
+  return jobs.filter((job) => visibleApplicationIds.has(job.application_id) && isQueueStatus(job.status)).length;
 }
 
 function isVisibleApplication(app: Application) {
