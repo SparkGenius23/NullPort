@@ -7,6 +7,7 @@ const baseUrl = process.env.AAP_UI_SMOKE_URL || "http://127.0.0.1:5173";
 const chromiumPath = process.env.AAP_UI_SMOKE_CHROMIUM || "chromium";
 const debugPort = Number(process.env.AAP_UI_SMOKE_CDP_PORT || "9223");
 const screenshotDir = process.env.AAP_UI_SMOKE_SCREENSHOT_DIR || "/tmp";
+const manifestPath = process.env.AAP_UI_SMOKE_MANIFEST || path.join(screenshotDir, "aap-ui-smoke-manifest.json");
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "aap-ui-smoke-"));
 const debugUrl = `http://127.0.0.1:${debugPort}/json`;
 const serviceNowQueueFilterKey = "aap.dashboard.serviceNow.queueFilter";
@@ -45,7 +46,8 @@ browser.stderr.on("data", (chunk) => {
 try {
   await waitForDebugPort();
   const result = await runChecks();
-  console.log(JSON.stringify(result, null, 2));
+  const manifest = writeManifest(result);
+  console.log(JSON.stringify({ ...result, manifest: manifest.path }, null, 2));
 } finally {
   browser.kill("SIGTERM");
   fs.rmSync(profileDir, { recursive: true, force: true });
@@ -585,10 +587,54 @@ async function runChecks() {
       mobileServiceNow: mobileServiceNowScreenshot,
       mobileFlowTrace: mobileFlowTraceScreenshot,
     },
+    checkedViewports: [
+      { name: "desktop", width: 1440, height: 1000, mobile: false },
+      { name: "mobile", width: 390, height: 844, mobile: true },
+    ],
+    checks: [
+      "ServiceNow incoming queue filters hide terminal tickets",
+      "ServiceNow all queue shows terminal tickets",
+      "Repeated ServiceNow timeline events compact",
+      "Flow Trace renders the backend-owned request journey",
+      "Slack tab selection persists after reload",
+      "Applications, jobs, and bots hide stale disabled rows",
+      "Every visible scroll panel owns vertical overflow and has a max height",
+      "Mobile ServiceNow and Flow Trace do not create document horizontal overflow",
+    ],
     incomingRows: activeServiceNow.rows.length,
     allRows: allServiceNow.rows.length,
     parseFailedTimelineRows: parseFailedTimeline?.rows.length ?? null,
   };
+}
+
+function writeManifest(result) {
+  const screenshots = Object.fromEntries(
+    Object.entries(result.screenshots ?? {}).map(([name, filePath]) => {
+      if (!filePath) return [name, null];
+      let sizeBytes = 0;
+      try {
+        sizeBytes = fs.statSync(filePath).size;
+      } catch {
+        sizeBytes = 0;
+      }
+      return [name, { path: filePath, sizeBytes }];
+    }),
+  );
+  const manifest = {
+    generatedAt: new Date().toISOString(),
+    baseUrl,
+    ok: result.ok,
+    checkedViewports: result.checkedViewports,
+    checks: result.checks,
+    screenshots,
+    summary: {
+      incomingRows: result.incomingRows,
+      allRows: result.allRows,
+      parseFailedTimelineRows: result.parseFailedTimelineRows,
+    },
+  };
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  return { path: manifestPath, manifest };
 }
 
 function assert(condition, message) {
