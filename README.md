@@ -158,6 +158,12 @@ cd ..
 node scripts/ui_smoke_check.mjs
 ```
 
+From `frontend/`, the same check is available as:
+
+```bash
+pnpm smoke:dashboard
+```
+
 The smoke check runs desktop and mobile viewport passes, validates bounded
 dashboard scroll regions, writes screenshots such as
 `/tmp/aap-ui-flow-trace.png`, and writes a run manifest at

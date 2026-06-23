@@ -133,6 +133,13 @@ cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
 node scripts/ui_smoke_check.mjs
 ```
 
+From the frontend package, the same check is available as:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/frontend
+pnpm smoke:dashboard
+```
+
 The smoke check launches headless Chromium, verifies the main dashboard
 semantics, and writes screenshots such as `/tmp/aap-ui-servicenow-incoming.png`.
 It runs desktop and mobile viewport passes, verifies that visible dashboard
@@ -232,6 +239,13 @@ Dashboard smoke check:
 ```bash
 cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
 node scripts/ui_smoke_check.mjs
+```
+
+or:
+
+```bash
+cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/frontend
+pnpm smoke:dashboard
 ```
 
 The run writes screenshots and `/tmp/aap-ui-smoke-manifest.json` by default.

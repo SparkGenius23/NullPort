@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "smoke:dashboard": "node ../scripts/ui_smoke_check.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

@@ -145,6 +145,9 @@ Health:          http://localhost:8000/api/v1/health</code></pre>
   <p>Run a headless dashboard smoke check after frontend changes:</p>
   <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
 node scripts/ui_smoke_check.mjs</code></pre>
+  <p>From the frontend package, the same check is available as:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/frontend
+pnpm smoke:dashboard</code></pre>
   <p>The smoke check launches headless Chromium, verifies the main dashboard
   semantics, and writes screenshots such as
   <code>/tmp/aap-ui-servicenow-incoming.png</code>.</p>
@@ -206,6 +209,9 @@ pnpm dev</code></pre>
   <p>Dashboard smoke check:</p>
   <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform
 node scripts/ui_smoke_check.mjs</code></pre>
+  <p>or:</p>
+  <pre><code>cd /home/bhavesh/codes/iam_prov_deprov_bot/access-automation-platform/frontend
+pnpm smoke:dashboard</code></pre>
   <p>The run writes screenshots and
   <code>/tmp/aap-ui-smoke-manifest.json</code> by default.</p>
 
