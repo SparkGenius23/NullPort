@@ -146,13 +146,15 @@ static async Task<RecipeResult> RunGrantAsync(AgentJob job, BackendClient backen
     var action = await OperationAsync(job, "add_permission", backend, sidecar);
     if (IsExceptional(action, out var exceptionalStatus))
     {
-        return RecipeResult.Complete(exceptionalStatus, action.Message, false, false);
+        var evidence = await UploadEvidenceAsync(job, action, backend, "grant");
+        return RecipeResult.Complete(exceptionalStatus, action.Message, false, false, evidence);
     }
 
     var after = await OperationAsync(job, "verify_permission", backend, sidecar);
     if (after.Present != true)
     {
-        return RecipeResult.Complete("escalated", "grant reported success but could not be verified", false, false);
+        var evidence = await UploadEvidenceAsync(job, action, backend, "grant");
+        return RecipeResult.Complete("escalated", "grant reported success but could not be verified", false, false, evidence);
     }
 
     var evidenceIds = await UploadEvidenceAsync(job, action, backend, "grant");
@@ -190,13 +192,15 @@ static async Task<RecipeResult> RunRemoveAsync(AgentJob job, BackendClient backe
     var action = await OperationAsync(job, "remove_permission", backend, sidecar);
     if (IsExceptional(action, out var actionStatus))
     {
-        return RecipeResult.Complete(actionStatus, action.Message, true, true);
+        var evidence = await UploadEvidenceAsync(job, action, backend, "remove");
+        return RecipeResult.Complete(actionStatus, action.Message, true, true, evidence);
     }
 
     var after = await OperationAsync(job, "verify_permission", backend, sidecar);
     if (after.Present == true)
     {
-        return RecipeResult.Complete("escalated", "removal reported success but entitlement still present", true, true);
+        var evidence = await UploadEvidenceAsync(job, action, backend, "remove");
+        return RecipeResult.Complete("escalated", "removal reported success but entitlement still present", true, true, evidence);
     }
 
     var evidenceIds = await UploadEvidenceAsync(job, action, backend, "remove");

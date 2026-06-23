@@ -305,8 +305,7 @@ internal sealed class LegacyAccessDriver
             return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
         }
         var review = CaptureEvidence(window, request, "review-change");
-        Button(window, "btnSaveAccessChange").Invoke();
-        ConfirmIfDialog(application, automation);
+        InvokeSaveAndConfirmIfDialog(application, automation, window);
         var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
         NavigateToDetail(window);
@@ -373,8 +372,7 @@ internal sealed class LegacyAccessDriver
             return TerminalUiResponse(window, request, stagedStatus, edit, new[] { before, edit });
         }
         var review = CaptureEvidence(window, request, "review-change");
-        Button(window, "btnSaveAccessChange").Invoke();
-        ConfirmIfDialog(application, automation);
+        InvokeSaveAndConfirmIfDialog(application, automation, window);
         var final = CaptureEvidence(window, request, "save-confirmation");
         var status = Status(window);
         NavigateToDetail(window);
@@ -393,8 +391,7 @@ internal sealed class LegacyAccessDriver
 
     private DesktopOperationResponse ConfirmOnly(Application application, UIA3Automation automation, Window window, DesktopOperationRequest request)
     {
-        Button(window, "btnSaveAccessChange").Invoke();
-        ConfirmIfDialog(application, automation);
+        InvokeSaveAndConfirmIfDialog(application, automation, window);
         var evidence = CaptureEvidence(window, request, "confirmation");
         return DesktopOperationResponse.Success("confirmation attempted", evidencePath: evidence, evidencePaths: new[] { evidence });
     }
@@ -487,7 +484,6 @@ internal sealed class LegacyAccessDriver
 
     private static void ConfirmIfDialog(Application application, UIA3Automation automation)
     {
-        Thread.Sleep(250);
         var dialog = FindConfirmationDialog(application, automation);
         if (dialog is null)
         {
@@ -497,6 +493,39 @@ internal sealed class LegacyAccessDriver
         TextBox(dialog, "txtConfirmation").Text = "CONFIRM";
         Button(dialog, "btnConfirm").Invoke();
         Thread.Sleep(250);
+    }
+
+    private static void InvokeSaveAndConfirmIfDialog(Application application, UIA3Automation automation, Window window)
+    {
+        var save = Button(window, "btnSaveAccessChange");
+        Exception? invokeException = null;
+        var invokeTask = Task.Run(() =>
+        {
+            try
+            {
+                save.Invoke();
+            }
+            catch (Exception ex)
+            {
+                invokeException = ex;
+            }
+        });
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        while (!invokeTask.IsCompleted && DateTimeOffset.UtcNow < deadline)
+        {
+            ConfirmIfDialog(application, automation);
+            Thread.Sleep(250);
+        }
+
+        if (!invokeTask.Wait(TimeSpan.FromSeconds(15)))
+        {
+            throw new TimeoutException("Save Change did not complete after confirmation handling.");
+        }
+        if (invokeException is not null)
+        {
+            throw new InvalidOperationException("Save Change failed.", invokeException);
+        }
     }
 
     private static void DismissStaleConfirmationDialogs(Application application, UIA3Automation automation)
@@ -607,7 +636,29 @@ internal sealed class LegacyAccessDriver
     private static void SelectCombo(Window window, string automationId, string value)
     {
         var combo = Element(window, automationId).AsComboBox();
-        combo.Select(value);
+        var requested = value.Trim();
+        combo.Expand();
+        Thread.Sleep(120);
+        var items = combo.Items;
+        var item = items.FirstOrDefault(candidate =>
+            string.Equals(candidate.Text, requested, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+        {
+            combo.Collapse();
+            var available = string.Join(", ", items.Select(candidate => candidate.Text));
+            throw new InvalidOperationException(
+                $"Combo '{automationId}' does not contain exact option '{requested}'. Available: {available}");
+        }
+
+        item.Select();
+        Thread.Sleep(120);
+        combo.Collapse();
+        var selected = combo.SelectedItem?.Text ?? combo.Value ?? "";
+        if (!string.Equals(selected, requested, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Combo '{automationId}' selected '{selected}' instead of requested option '{requested}'.");
+        }
     }
 
     private static AutomationElement Element(Window window, string automationId)
