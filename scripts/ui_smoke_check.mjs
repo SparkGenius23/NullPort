@@ -180,6 +180,7 @@ async function runChecks() {
       intakeSummary: Array.from(document.querySelectorAll("h3"))
         .find((item) => (item.textContent || "").trim() === "service_now_intake")
         ?.parentElement?.innerText || "",
+      statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
     };
   })()`);
@@ -190,18 +191,21 @@ async function runChecks() {
   assert(new RegExp(`Bot Queue\\s+${expectedQueuedJobs}\\b`).test(activeServiceNow.body), "Top Bot Queue metric should match backend worker queue status");
   assert(/\bincoming:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should foreground incoming count");
   assert(!/\bclosed:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should hide terminal closed buckets");
+  assert(!/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(activeServiceNow.statusFilterSummary), "Incoming status filters should not list terminal statuses");
 
   await clickByText("All");
   const allServiceNow = await evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((row) => row.innerText);
     return {
       rows,
+      statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
     };
   })()`);
   const allServiceNowScreenshot = await screenshot("aap-ui-servicenow-all.png");
   assert(allServiceNow.queueFilter?.mode === "all", "All ServiceNow filter should persist all mode");
   assert(allServiceNow.rows.some((row) => /\bclosed\b|\bescalated\b|\bparse_failed\b/.test(row)), "All ServiceNow table should show terminal statuses");
+  assert(/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(allServiceNow.statusFilterSummary), "All status filters should expose terminal statuses");
 
   await clickByText("Incoming");
   const activeAgain = await evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null")`);

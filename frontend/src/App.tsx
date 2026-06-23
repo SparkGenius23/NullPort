@@ -938,6 +938,9 @@ function ServiceNowTicketTable({
   if (loading) return <Skeleton className="h-36 w-full" />;
   const statusCounts = countTicketStatuses(allTickets);
   const statusOptions = Object.entries(statusCounts).sort(([a], [b]) => a.localeCompare(b));
+  const visibleStatusOptions = queueFilter.mode === "incoming"
+    ? statusOptions.filter(([status]) => !SERVICE_NOW_TERMINAL_STATUSES.includes(status))
+    : statusOptions;
   const incomingCount = allTickets.filter(isIncomingServiceNowTicket).length;
   const terminalCount = allTickets.length - incomingCount;
 
@@ -973,12 +976,11 @@ function ServiceNowTicketTable({
           </Button>
           <Badge variant="outline">{terminalCount} hidden terminal</Badge>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Incoming hides closed, escalated, parse_failed, and other terminal ticket states.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium uppercase text-muted-foreground">Status Filter</span>
-          {statusOptions.map(([status, count]) => (
+        <div className="flex flex-wrap items-center gap-2" data-testid="servicenow-status-filters">
+          <span className="text-xs font-medium uppercase text-muted-foreground">
+            {queueFilter.mode === "incoming" ? "Incoming Statuses" : "Status Filter"}
+          </span>
+          {visibleStatusOptions.length ? visibleStatusOptions.map(([status, count]) => (
             <button
               key={status}
               type="button"
@@ -989,7 +991,7 @@ function ServiceNowTicketTable({
               <span>{status}</span>
               <Badge variant="outline">{count}</Badge>
             </button>
-          ))}
+          )) : <Badge variant="outline">none</Badge>}
         </div>
       </div>
       <Table>
