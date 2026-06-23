@@ -252,6 +252,7 @@ async function runChecks() {
       intakeSummary: Array.from(document.querySelectorAll("h3"))
         .find((item) => (item.textContent || "").trim() === "service_now_intake")
         ?.parentElement?.innerText || "",
+      queueSummary: document.querySelector('[data-testid="servicenow-queue-summary"]')?.innerText || "",
       statusFilterSummary: document.querySelector('[data-testid="servicenow-status-filters"]')?.innerText || "",
       queueFilter: JSON.parse(localStorage.getItem(${JSON.stringify(serviceNowQueueFilterKey)}) || "null"),
     };
@@ -266,6 +267,8 @@ async function runChecks() {
   assert(new RegExp(`Bot Queue\\s+${expectedQueuedJobs}\\b`).test(activeServiceNow.body), "Top Bot Queue metric should match backend worker queue status");
   assert(/\bincoming:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should foreground incoming count");
   assert(!/\bclosed:\s*\d+/.test(activeServiceNow.intakeSummary), "ServiceNow intake summary should hide terminal closed buckets");
+  assert(activeServiceNow.queueSummary.includes("Showing incoming work only."), "ServiceNow queue summary should explain incoming-only mode");
+  assert(activeServiceNow.queueSummary.includes("Latest first by ServiceNow created time and incident number."), "ServiceNow queue summary should explain latest-first sorting");
   assert(!/\bclosed\b|\bescalated\b|\bparse_failed\b/.test(activeServiceNow.statusFilterSummary), "Incoming status filters should not list terminal statuses");
   assert(!/Run intake|Run writeback/i.test(activeServiceNow.body), "Dashboard should not expose broad manual intake/writeback controls");
 

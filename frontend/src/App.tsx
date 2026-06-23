@@ -1,4 +1,4 @@
-import { KeyboardEvent, ReactNode, useMemo, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -99,6 +99,7 @@ const SERVICE_NOW_TERMINAL_STATUSES = [
   "duplicate",
   "ignored"
 ];
+const SERVICE_NOW_TERMINAL_STATUS_SET = new Set(SERVICE_NOW_TERMINAL_STATUSES.map(normalizeStatus));
 const SERVICE_NOW_WRITEBACK_TERMINAL_STATUSES = ["complete", "completed", "closed", "escalated"];
 const BOT_JOB_TERMINAL_STATUSES = [
   "already_absent",
@@ -181,6 +182,12 @@ export function App() {
   const selectedBot = selectedBotId
     ? activeBots.find((agent) => agent.id === selectedBotId) ?? activeBots[0] ?? null
     : activeBots[0] ?? null;
+
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    if (filteredServiceNowTickets.some((ticket) => ticket.id === selectedTicketId)) return;
+    setSelectedTicketId(filteredServiceNowTickets[0]?.id ?? null);
+  }, [filteredServiceNowTickets, selectedTicketId]);
 
   const anyFetching =
     applications.isFetching ||
@@ -275,8 +282,8 @@ export function App() {
             <div className="grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
               <Card>
                 <CardHeader>
-                  <CardTitle>service_now_queue</CardTitle>
-                  <CardDescription>Incidents discovered, parsed, queued, and written back.</CardDescription>
+                  <CardTitle>ServiceNow Queue <span className="text-sm font-normal text-muted-foreground">service_now_queue</span></CardTitle>
+                  <CardDescription>Latest incoming incidents first. Closed, escalated, and parse-failed history stays hidden until requested.</CardDescription>
                   <CardAction><LiveBadge refreshing={snowTickets.isFetching} /></CardAction>
                 </CardHeader>
                 <CardContent>
@@ -953,10 +960,14 @@ function ServiceNowTicketTable({
   const statusCounts = countTicketStatuses(allTickets);
   const statusOptions = Object.entries(statusCounts).sort(([a], [b]) => a.localeCompare(b));
   const visibleStatusOptions = queueFilter.mode === "incoming"
-    ? statusOptions.filter(([status]) => !SERVICE_NOW_TERMINAL_STATUSES.includes(status))
+    ? statusOptions.filter(([status]) => !isTerminalServiceNowStatus(status))
     : statusOptions;
   const incomingCount = allTickets.filter(isIncomingServiceNowTicket).length;
   const terminalCount = allTickets.length - incomingCount;
+  const terminalStatusNames = statusOptions
+    .filter(([status]) => isTerminalServiceNowStatus(status))
+    .map(([status]) => status)
+    .join(", ");
 
   function toggleStatus(status: string) {
     const current = queueFilter.mode === "custom" ? queueFilter.statuses : [];
@@ -989,6 +1000,19 @@ function ServiceNowTicketTable({
             All
           </Button>
           <Badge variant="outline">{terminalCount} hidden terminal</Badge>
+        </div>
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="servicenow-queue-summary"
+        >
+          <Badge variant={queueFilter.mode === "incoming" ? "secondary" : "outline"}>
+            {tickets.length} shown
+          </Badge>
+          <span>{serviceNowQueueFilterLabel(queueFilter)}</span>
+          <span>Latest first by ServiceNow created time and incident number.</span>
+          {queueFilter.mode === "incoming" && terminalCount ? (
+            <span>Hidden terminal: {terminalStatusNames || "closed, escalated, parse_failed"}.</span>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2" data-testid="servicenow-status-filters">
           <span className="text-xs font-medium uppercase text-muted-foreground">
@@ -1544,10 +1568,10 @@ function QueueCounts({
   hiddenLabel?: string;
 }) {
   const rows = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  const hidden = new Set(hiddenStatuses);
-  const visibleRows = rows.filter(([status]) => !hidden.has(status));
+  const hidden = new Set(hiddenStatuses.map(normalizeStatus));
+  const visibleRows = rows.filter(([status]) => !hidden.has(normalizeStatus(status)));
   const visibleCount = visibleRows.reduce((total, [, count]) => total + count, 0);
-  const hiddenCount = rows.filter(([status]) => hidden.has(status)).reduce((total, [, count]) => total + count, 0);
+  const hiddenCount = rows.filter(([status]) => hidden.has(normalizeStatus(status))).reduce((total, [, count]) => total + count, 0);
   return (
     <div className="rounded-lg border bg-muted/20 p-3">
       <h3 className="text-sm font-medium">{title}</h3>
@@ -1700,6 +1724,8 @@ function isActiveBot(agent: Agent) {
 
 function sortServiceNowTickets(tickets: ServiceNowTicket[]) {
   return [...tickets].sort((a, b) => {
+    const timeDelta = serviceNowTicketCreatedMs(b) - serviceNowTicketCreatedMs(a);
+    if (timeDelta !== 0) return timeDelta;
     const numberDelta = ticketSequence(b.number) - ticketSequence(a.number);
     if (numberDelta !== 0) return numberDelta;
     return Date.parse(b.created_at) - Date.parse(a.created_at);
@@ -1710,8 +1736,8 @@ function filterServiceNowTickets(tickets: ServiceNowTicket[], queueFilter: Servi
   if (queueFilter.mode === "all") return tickets;
   if (queueFilter.mode === "incoming") return tickets.filter(isIncomingServiceNowTicket);
   if (!queueFilter.statuses.length) return tickets;
-  const selected = new Set(queueFilter.statuses);
-  return tickets.filter((ticket) => selected.has(ticket.status));
+  const selected = new Set(queueFilter.statuses.map(normalizeStatus));
+  return tickets.filter((ticket) => selected.has(normalizeStatus(ticket.status)));
 }
 
 function countTicketStatuses(tickets: ServiceNowTicket[]) {
@@ -1722,18 +1748,48 @@ function countTicketStatuses(tickets: ServiceNowTicket[]) {
 }
 
 function isIncomingServiceNowTicket(ticket: ServiceNowTicket) {
-  return !SERVICE_NOW_TERMINAL_STATUSES.includes(ticket.status);
+  return !isTerminalServiceNowStatus(ticket.status);
+}
+
+function isTerminalServiceNowStatus(status: string) {
+  return SERVICE_NOW_TERMINAL_STATUS_SET.has(normalizeStatus(status));
 }
 
 function emptyServiceNowQueueMessage(queueFilter: ServiceNowQueueFilter) {
-  if (queueFilter.mode === "incoming") return "No incoming ServiceNow tickets. Terminal tickets are hidden by this view.";
+  if (queueFilter.mode === "incoming") return "No incoming ServiceNow tickets. Closed, escalated, and parse-failed tickets are hidden by this view.";
   if (queueFilter.mode === "custom") return "No tickets match the selected status filters.";
   return "No ServiceNow tickets synced.";
+}
+
+function serviceNowQueueFilterLabel(queueFilter: ServiceNowQueueFilter) {
+  if (queueFilter.mode === "incoming") return "Showing incoming work only.";
+  if (queueFilter.mode === "all") return "Showing all synced ServiceNow history.";
+  return `Showing selected statuses: ${queueFilter.statuses.join(", ")}.`;
 }
 
 function ticketSequence(number: string) {
   const match = number.match(/(\d+)$/);
   return match ? Number(match[1]) : 0;
+}
+
+function serviceNowTicketCreatedMs(ticket: ServiceNowTicket) {
+  const raw = ticket.raw?.sys_created_on;
+  const rawValue = readServiceNowRawValue(raw);
+  const parsed = Date.parse(rawValue.replace(" ", "T"));
+  if (!Number.isNaN(parsed)) return parsed;
+  return Date.parse(ticket.created_at) || 0;
+}
+
+function readServiceNowRawValue(value: unknown) {
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return String(record.value ?? record.display_value ?? "");
+  }
+  return String(value ?? "");
+}
+
+function normalizeStatus(status: string) {
+  return status.trim().toLowerCase();
 }
 
 function usePersistentState<T>(key: string, defaultValue: T): [T, (value: T) => void] {

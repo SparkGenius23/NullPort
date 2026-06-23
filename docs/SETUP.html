@@ -247,12 +247,13 @@ dotnet run --project .\AccessAutomation.Agent\AccessAutomation.Agent.csproj</cod
     <li>Start Docker Compose on Linux.</li>
     <li>Open the frontend.</li>
     <li>Test ServiceNow connection.</li>
-    <li>Sync ServiceNow tickets.</li>
-    <li>Add <code>legacy_desktop_app</code> in Applications if not present.</li>
-    <li>Register the Windows agent and start it.</li>
-    <li>Queue a grant job for employee <code>E1001</code> and role <code>Payroll Viewer</code>.</li>
-    <li>Watch job status change in the UI.</li>
-    <li>Open job detail and confirm events/evidence.</li>
+    <li>Let the ServiceNow intake worker poll automatically.</li>
+    <li>Register <code>payroll-bot-01</code> and start the Windows bot.</li>
+    <li>Create a payroll ServiceNow ticket with a request workbook:
+      <pre><code>scripts/servicenow_cli.py create-payroll-ticket --scenario standard-grant --attachment-format xlsx</code></pre>
+    </li>
+    <li>Watch the ServiceNow ticket move from incoming work to a queued/running bot job and then writeback complete.</li>
+    <li>Open the job detail and confirm events/evidence.</li>
   </ol>
 
   <h2>10. Mainframe TN3270 Demo Setup</h2>
