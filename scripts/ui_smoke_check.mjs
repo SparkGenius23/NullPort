@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -627,6 +627,7 @@ function writeManifest(result) {
     generatedAt: new Date().toISOString(),
     baseUrl,
     ok: result.ok,
+    git: gitMetadata(),
     checkedViewports: result.checkedViewports,
     checks: result.checks,
     screenshots,
@@ -638,6 +639,27 @@ function writeManifest(result) {
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return { path: manifestPath, manifest };
+}
+
+function gitMetadata() {
+  const runGit = (...args) => {
+    try {
+      return execFileSync("git", args, {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const status = runGit("status", "--short");
+  return {
+    commit: runGit("rev-parse", "HEAD") || "unknown",
+    shortCommit: runGit("rev-parse", "--short", "HEAD") || "unknown",
+    branch: runGit("branch", "--show-current") || "unknown",
+    dirty: Boolean(status),
+  };
 }
 
 function parsePngMetadata(buffer, label) {
