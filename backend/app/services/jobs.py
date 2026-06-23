@@ -54,7 +54,7 @@ async def _enqueue_slack_job_event(
         pass
 
 
-async def create_job(session: AsyncSession, data: JobCreate) -> AutomationJob:
+async def create_job(session: AsyncSession, data: JobCreate, *, commit: bool = True) -> AutomationJob:
     if not data.application_id and not data.app_key:
         raise ConflictError("application_id or app_key is required")
 
@@ -85,8 +85,11 @@ async def create_job(session: AsyncSession, data: JobCreate) -> AutomationJob:
         available_at=utcnow(),
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
+    if commit:
+        await session.commit()
+        await session.refresh(job)
+    else:
+        await session.flush()
     return job
 
 

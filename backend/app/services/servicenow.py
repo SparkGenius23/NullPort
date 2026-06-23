@@ -338,7 +338,11 @@ async def process_ticket_queue(
         stmt = stmt.where(ServiceNowTicket.number == number)
     if sys_id:
         stmt = stmt.where(ServiceNowTicket.sys_id == sys_id)
-    result = await session.execute(stmt.order_by(ServiceNowTicket.created_at).limit(limit))
+    result = await session.execute(
+        stmt.order_by(ServiceNowTicket.created_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
     tickets = list(result.scalars())
     parsed = 0
     queued = 0
@@ -426,6 +430,7 @@ async def process_ticket_queue(
                     priority=10,
                     target_agent_id=target_agent_id,
                 ),
+                commit=False,
             )
             created_job_ids.append(job.id)
             event = ServiceNowTicketEvent(
